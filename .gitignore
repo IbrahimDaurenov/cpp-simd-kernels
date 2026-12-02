@@ -1,0 +1,6 @@
+/build/
+*.o
+*.d
+/conv2d_bench
+/cov_bench
+.ipynb_checkpoints/

@@ -1,0 +1,1250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Explore 3×3 image convolution, rolling covariance, and measured C++ SIMD performance.">
+  <meta name="theme-color" content="#101922">
+  <title>SIMD Benchmarks</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #101922;
+      --panel: #17232e;
+      --inset: #111c26;
+      --line: #31414f;
+      --text: #edf4f7;
+      --muted: #adbfcd;
+      --teal: #70ddc5;
+      --blue: #81b3f6;
+      --amber: #efb783;
+      --slate: #a8bacd;
+      --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--background); color: var(--text); font: 1rem/1.5 system-ui, sans-serif; }
+    a { color: var(--teal); text-underline-offset: 0.24em; }
+    button, input, select { font: inherit; color: inherit; }
+    button, select, input[type="range"], input[type="checkbox"] { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
+    .shell { max-width: 1232px; margin: auto; padding-inline: clamp(16px, 4vw, 36px); }
+    .header { border-bottom: 1px solid var(--line); background: var(--inset); }
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 66px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 720; }
+    .mark { display: grid; grid-template-columns: repeat(3, 5px); gap: 3px; }
+    .mark i { width: 5px; height: 5px; background: #456771; border-radius: 1px; }
+    .mark i:nth-child(2n+1) { background: var(--teal); }
+    .source { font-size: .875rem; }
+    .tabs { display: flex; gap: 26px; }
+    .tab {
+      background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+      margin-bottom: -1px; padding: 10px 0 13px; color: var(--muted); font-weight: 650; text-align: left;
+    }
+    .tab[aria-selected="true"] { color: var(--teal); border-color: var(--teal); }
+    main { padding-block: 32px 48px; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(1.85rem, 4vw, 3rem); line-height: 1.1; letter-spacing: -.045em; }
+    h2 { font-size: 1.15rem; letter-spacing: -.02em; }
+    .intro { margin-block: 0 24px; }
+    .intro p, .muted { color: var(--muted); }
+    .intro p { margin-top: 8px; max-width: 66ch; }
+    .lab { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 330px); gap: 16px; align-items: stretch; }
+    .card { padding: clamp(15px, 2vw, 20px); border: 1px solid var(--line); border-radius: 14px; background: var(--panel); min-width: 0; }
+    .card-head, .spread { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+    .card-head { margin-bottom: 14px; }
+    .meta { color: var(--muted); font: .8125rem/1.5 var(--mono); }
+    .stage { position: relative; isolation: isolate; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: #080f16; }
+    canvas { display: block; width: 100%; height: auto; }
+    .split-stage { cursor: ew-resize; touch-action: pan-y; user-select: none; }
+    .split-tag {
+      position: absolute; top: 10px; padding: 4px 9px; border-radius: 5px;
+      background: #101922ed; color: var(--text); font-size: .875rem; pointer-events: none;
+    }
+    .split-tag.before { left: 10px; }
+    .split-tag.after { right: 10px; }
+    .marker { position: absolute; inset: 0 auto 0 var(--split, 50%); width: 2px; background: var(--teal); pointer-events: none; }
+    .marker::after {
+      content: '‹ ›'; position: absolute; top: 50%; left: 1px; translate: -50% -50%;
+      display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
+      background: var(--teal); color: #102029; font: 700 .95rem var(--mono); box-shadow: 0 1px 10px #0007;
+    }
+    .range-block { margin-top: 14px; }
+    label, legend, .field-label { font-size: .875rem; font-weight: 650; }
+    input[type="range"] { display: block; width: 100%; margin: 6px 0 0; accent-color: var(--teal); min-height: 24px; }
+    input[type="checkbox"] { accent-color: var(--teal); width: 17px; height: 17px; margin: 0; }
+    .field { display: grid; gap: 5px; min-width: 0; }
+    .controls { display: grid; gap: 14px; align-content: start; }
+    select, .number, .action, .segments button {
+      background-color: var(--inset); border: 1px solid var(--line); border-radius: 7px; min-height: 40px;
+    }
+    select { width: 100%; appearance: none; padding: 7px 32px 7px 10px; }
+    .select-wrap { display: grid; position: relative; min-width: 0; }
+    .select-wrap::after {
+      content: ''; position: absolute; right: 13px; top: 15px; width: 8px; height: 8px;
+      border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+      transform: rotate(45deg); pointer-events: none;
+    }
+    fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    .weights { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+    .number { width: 100%; padding: 3px 5px; font: .89rem var(--mono); text-align: center; }
+    .check { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+    .action { padding: 5px 10px; font-size: .875rem; min-height: 36px; color: var(--teal); }
+    .action:hover, select:hover, .number:hover, .bar-row:hover { border-color: #617e91; }
+    .benchmark { margin-top: 16px; }
+    .bench-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; margin-bottom: 13px; }
+    .bar-list { display: grid; gap: 5px; }
+    .bar-row {
+      display: grid; grid-template-columns: minmax(100px, 156px) minmax(0, 1fr) minmax(66px, auto);
+      align-items: center; gap: 12px; padding: 7px 9px; background: var(--inset);
+      border: 1px solid transparent; border-radius: 7px; text-align: left; min-height: 39px;
+    }
+    .bar-row[aria-pressed="true"] { border-color: #4c7b7b; }
+    .bar-name { font-weight: 630; font-size: .875rem; }
+    .bar-track { height: 9px; border-radius: 3px; background: #263745; overflow: hidden; }
+    .bar-fill { height: 100%; min-width: 1px; border-radius: 3px; display: block; }
+    .bar-value { text-align: right; font: .875rem var(--mono); }
+    .bench-readout { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; align-items: baseline; margin-top: 12px; }
+    .bench-readout output { color: var(--muted); font-size: .875rem; }
+    .segments { display: flex; gap: 7px; margin-top: 5px; }
+    .segments button { padding: 6px 9px; flex: 1; font-size: .875rem; }
+    .segments button[aria-pressed="true"] { border-color: #57978e; color: var(--teal); background: #1d383a; }
+    .heat-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+    .heat-stage { width: min(100%, 540px); margin: 0 auto; }
+    .heat-stage canvas { cursor: crosshair; }
+    .color-scale { height: 9px; margin-top: 6px; border-radius: 3px; background: linear-gradient(90deg, #6eacf7, #263747, #f2b67d); }
+    .callout { color: var(--muted); font-size: .875rem; padding: 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--inset); }
+    .cell-value { display: block; font: 1.7rem/1.4 var(--mono); color: var(--teal); }
+    .summary { display: flex; gap: 8px 16px; align-items: baseline; flex-wrap: wrap; margin-bottom: 13px; padding: 9px 12px; background: #1b3437; border-left: 3px solid var(--teal); border-radius: 4px; }
+    .summary strong { font: 700 1.03rem var(--mono); color: var(--teal); }
+    @media (max-width: 750px) { .lab { grid-template-columns: 1fr; } }
+    @media (max-width: 440px) {
+      .tab { font-size: .875rem; }
+      .tabs { gap: 15px; }
+      .bar-row { grid-template-columns: minmax(90px, 106px) minmax(0, 1fr) minmax(54px, auto); gap: 6px; }
+      .bar-value { font-size: .8125rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="shell">
+      <div class="topbar">
+        <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>SIMD Benchmarks</div>
+        <a class="source" href="https://github.com/ibrahimdaurenov/cpp-simd-kernels">GitHub repository</a>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Benchmark demos">
+        <button class="tab" id="conv-tab" type="button" role="tab" aria-controls="conv-panel" aria-selected="true">2D Image Convolution</button>
+        <button class="tab" id="cov-tab" type="button" role="tab" aria-controls="cov-panel" aria-selected="false" tabindex="-1">Rolling Covariance Matrix</button>
+      </nav>
+    </div>
+  </header>
+  <main class="shell">
+    <section id="conv-panel" role="tabpanel" aria-labelledby="conv-tab">
+      <div class="intro">
+        <h1>2D Image Convolution</h1>
+        <p>Edit a 3 × 3 kernel and drag the split to compare the original and filtered images.</p>
+      </div>
+      <div class="lab">
+        <article class="card">
+          <div class="card-head"><h2>Image preview</h2><span class="meta">512 × 288 · zero padding</span></div>
+          <div class="stage split-stage" id="split-stage">
+            <canvas id="image-canvas" width="512" height="288" role="img" aria-label="Original image on the left and filtered image on the right">Before and after convolution.</canvas>
+            <span class="split-tag before" aria-hidden="true">Original</span>
+            <span class="split-tag after" aria-hidden="true">Filtered</span>
+            <div class="marker" aria-hidden="true"></div>
+          </div>
+          <div class="range-block">
+            <div class="spread"><label for="split">View split</label><output class="meta" id="split-value" for="split">50%</output></div>
+            <input id="split" type="range" min="0" max="100" value="50">
+          </div>
+        </article>
+        <article class="card controls" aria-label="Image controls">
+          <div class="field">
+            <label for="pattern">Test pattern</label>
+            <span class="select-wrap"><select id="pattern">
+              <option value="shapes">Geometric shapes</option><option value="checker">Checkerboard</option><option value="noise">Noisy gradient</option>
+            </select></span>
+          </div>
+          <div class="field">
+            <label for="kernel">Kernel preset</label>
+            <span class="select-wrap"><select id="kernel">
+              <option value="sobel_x">Sobel X</option><option value="sobel_y">Sobel Y</option>
+              <option value="gaussian_blur">Gaussian Blur</option><option value="sharpen">Sharpen</option>
+              <option value="laplacian">Laplacian</option><option value="custom" disabled>Custom weights</option>
+            </select></span>
+          </div>
+          <fieldset><legend>Kernel weights</legend><div class="weights" id="weights"></div></fieldset>
+          <div class="spread">
+            <label class="check"><input id="magnitude" type="checkbox" checked>Show magnitude</label>
+            <button class="action" id="reset-kernel" type="button">Reset weights</button>
+          </div>
+        </article>
+      </div>
+      <article class="card benchmark">
+        <div class="card-head"><h2>C++ convolution benchmark</h2><span class="meta">Median of 5 runs</span></div>
+        <div class="bench-filters">
+          <div class="field"><label for="conv-size">Resolution</label><span class="select-wrap"><select id="conv-size">
+            <option value="512x512">512 × 512</option><option value="1920x1080">1080p</option><option value="3840x2160" selected>4K</option>
+          </select></span></div>
+          <div class="field"><label for="conv-kernel">Measured kernel</label><span class="select-wrap"><select id="conv-kernel">
+            <option value="sobel_x">Sobel X</option><option value="gaussian_blur" selected>Gaussian Blur</option><option value="sharpen">Sharpen</option>
+          </select></span></div>
+          <div class="field"><label for="conv-metric">Metric</label><span class="select-wrap"><select id="conv-metric">
+            <option value="speedup">Speedup vs. scalar (×)</option><option value="mpixels_per_sec">Throughput (MPixels/s)</option><option value="ms">Median runtime (ms)</option>
+          </select></span></div>
+        </div>
+        <div class="bar-list" id="conv-bars" aria-label="Convolution benchmark values"></div>
+        <div class="bench-readout"><output id="conv-readout" aria-live="polite"></output><a class="source" href="../benchmarks/results.json">Convolution measurements (JSON)</a></div>
+      </article>
+    </section>
+    <section id="cov-panel" role="tabpanel" aria-labelledby="cov-tab" hidden>
+      <div class="intro">
+        <h1>Rolling Covariance Matrix</h1>
+        <p>Scrub a 40-session window across historical daily returns to see how asset relationships changed.</p>
+      </div>
+      <div class="lab">
+        <article class="card heat-layout">
+          <div class="card-head"><h2>Asset heatmap</h2><span class="meta">20 tickers · 4 groups</span></div>
+          <div class="stage heat-stage">
+            <canvas id="heat-canvas" width="578" height="578" tabindex="0" aria-label="Rolling asset heatmap. Use arrow keys to inspect ticker pairs." aria-describedby="cell-pair cell-value">Rolling asset covariance or correlation.</canvas>
+          </div>
+          <div class="range-block">
+            <div class="spread"><label for="window-start">Window position</label><output id="day-range" class="meta" for="window-start"></output></div>
+            <input id="window-start" type="range" min="0">
+            <div class="spread meta"><span id="first-date"></span><span id="last-date"></span></div>
+          </div>
+        </article>
+        <article class="card controls" aria-label="Heatmap controls">
+          <div>
+            <div class="field-label" id="heat-view-label">Heatmap values</div>
+            <div class="segments" role="group" aria-labelledby="heat-view-label">
+              <button type="button" data-mode="correlation" aria-pressed="true">Correlation</button>
+              <button type="button" data-mode="covariance" aria-pressed="false">Covariance</button>
+            </div>
+          </div>
+          <div>
+            <div class="field-label" id="scale-label">Correlation scale</div>
+            <div class="color-scale" aria-hidden="true"></div>
+            <div class="spread meta" aria-labelledby="scale-label"><span id="scale-low">−1</span><span>0</span><span id="scale-high">+1</span></div>
+          </div>
+          <div class="callout">
+            <div id="cell-pair"></div>
+            <div class="meta" id="cell-sector"></div>
+            <output class="cell-value" id="cell-value"></output>
+            <div class="meta" id="cell-unit">Pearson correlation</div>
+          </div>
+          <p class="muted source">Daily log returns from adjusted closes. <a href="https://finance.yahoo.com/">Yahoo Finance</a></p>
+        </article>
+      </div>
+      <article class="card benchmark">
+        <div class="card-head"><h2>C++ rolling covariance benchmark</h2><span class="meta">Median of 5 full sweeps</span></div>
+        <div class="summary"><span>512 assets · 120-day window</span><strong id="cov-highlight"></strong><span>AVX2 + OpenMP vs. scalar</span></div>
+        <div class="bench-filters">
+          <div class="field"><label for="cov-size">Asset panel</label><span class="select-wrap"><select id="cov-size">
+            <option value="128">128 assets · 1,260 days · 60-day window</option>
+            <option value="256">256 assets · 2,520 days · 60-day window</option>
+            <option value="512" selected>512 assets · 2,520 days · 120-day window</option>
+          </select></span></div>
+          <div class="field"><label for="cov-metric">Metric</label><span class="select-wrap"><select id="cov-metric">
+            <option value="ms">Median runtime (ms)</option><option value="gflops">Throughput (GFLOPS)</option><option value="speedup">Speedup vs. scalar (×)</option>
+          </select></span></div>
+        </div>
+        <div class="bar-list" id="cov-bars" aria-label="Covariance benchmark values"></div>
+        <div class="bench-readout"><output id="cov-readout" aria-live="polite"></output><a class="source" href="../benchmarks/cov_results.json">Covariance measurements (JSON)</a></div>
+      </article>
+    </section>
+  </main>
+  <script type="application/json" id="conv-data">
+[
+  {"kernel": "sobel_x", "algo": "scalar", "width": 512, "height": 512,
+   "ms": 0.757433, "mpixels_per_sec": 346.095298, "speedup": 1, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "tiled", "width": 512, "height": 512,
+   "ms": 0.421212, "mpixels_per_sec": 622.356438, "speedup": 1.79822275, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "avx2", "width": 512, "height": 512,
+   "ms": 0.093308, "mpixels_per_sec": 2809.44828, "speedup": 8.11755691, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "avx2_omp", "width": 512, "height": 512,
+   "ms": 0.30342, "mpixels_per_sec": 863.964142, "speedup": 2.49631863, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "scalar", "width": 512, "height": 512,
+   "ms": 0.436529, "mpixels_per_sec": 600.519095, "speedup": 1, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "tiled", "width": 512, "height": 512,
+   "ms": 0.422706, "mpixels_per_sec": 620.156799, "speedup": 1.03270122, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "avx2", "width": 512, "height": 512,
+   "ms": 0.097504, "mpixels_per_sec": 2688.54611, "speedup": 4.47703684, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "avx2_omp", "width": 512, "height": 512,
+   "ms": 0.198815, "mpixels_per_sec": 1318.5323, "speedup": 2.19565425, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "scalar", "width": 512, "height": 512,
+   "ms": 0.41742, "mpixels_per_sec": 628.010158, "speedup": 1, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "tiled", "width": 512, "height": 512,
+   "ms": 0.439656, "mpixels_per_sec": 596.247976, "speedup": 0.949424095, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "avx2", "width": 512, "height": 512,
+   "ms": 0.096517, "mpixels_per_sec": 2716.03966, "speedup": 4.32483397, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "avx2_omp", "width": 512, "height": 512,
+   "ms": 0.090358, "mpixels_per_sec": 2901.1709, "speedup": 4.61962416, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "scalar", "width": 1920, "height": 1080,
+   "ms": 3.477854, "mpixels_per_sec": 596.229744, "speedup": 1, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "tiled", "width": 1920, "height": 1080,
+   "ms": 3.502183, "mpixels_per_sec": 592.087849, "speedup": 0.99305319, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "avx2", "width": 1920, "height": 1080,
+   "ms": 0.902415, "mpixels_per_sec": 2297.83415, "speedup": 3.85394081, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "avx2_omp", "width": 1920, "height": 1080,
+   "ms": 0.46525, "mpixels_per_sec": 4456.95862, "speedup": 7.47523697, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "scalar", "width": 1920, "height": 1080,
+   "ms": 3.451246, "mpixels_per_sec": 600.826484, "speedup": 1, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "tiled", "width": 1920, "height": 1080,
+   "ms": 3.430758, "mpixels_per_sec": 604.414535, "speedup": 1.00597186, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "avx2", "width": 1920, "height": 1080,
+   "ms": 0.915349, "mpixels_per_sec": 2265.36545, "speedup": 3.77041544, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "avx2_omp", "width": 1920, "height": 1080,
+   "ms": 0.581138, "mpixels_per_sec": 3568.17142, "speedup": 5.93877186, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "scalar", "width": 1920, "height": 1080,
+   "ms": 3.549764, "mpixels_per_sec": 584.15151, "speedup": 1, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "tiled", "width": 1920, "height": 1080,
+   "ms": 3.554377, "mpixels_per_sec": 583.393377, "speedup": 0.998702164, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "avx2", "width": 1920, "height": 1080,
+   "ms": 0.888691, "mpixels_per_sec": 2333.31946, "speedup": 3.99437375, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "avx2_omp", "width": 1920, "height": 1080,
+   "ms": 0.581313, "mpixels_per_sec": 3567.09724, "speedup": 6.106459, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "scalar", "width": 3840, "height": 2160,
+   "ms": 13.660147, "mpixels_per_sec": 607.19698, "speedup": 1, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "tiled", "width": 3840, "height": 2160,
+   "ms": 14.067247, "mpixels_per_sec": 589.624964, "speedup": 0.971060436, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "avx2", "width": 3840, "height": 2160,
+   "ms": 4.059621, "mpixels_per_sec": 2043.14639, "speedup": 3.36488234, "max_diff": 0},
+  {"kernel": "sobel_x", "algo": "avx2_omp", "width": 3840, "height": 2160,
+   "ms": 1.894479, "mpixels_per_sec": 4378.1958, "speedup": 7.21050326, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "scalar", "width": 3840, "height": 2160,
+   "ms": 13.606306, "mpixels_per_sec": 609.599696, "speedup": 1, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "tiled", "width": 3840, "height": 2160,
+   "ms": 13.607024, "mpixels_per_sec": 609.567529, "speedup": 0.999947233, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "avx2", "width": 3840, "height": 2160,
+   "ms": 4.209669, "mpixels_per_sec": 1970.32118, "speedup": 3.23215578, "max_diff": 0},
+  {"kernel": "gaussian_blur", "algo": "avx2_omp", "width": 3840, "height": 2160,
+   "ms": 1.701316, "mpixels_per_sec": 4875.28478, "speedup": 7.99751839, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "scalar", "width": 3840, "height": 2160,
+   "ms": 13.501692, "mpixels_per_sec": 614.323005, "speedup": 1, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "tiled", "width": 3840, "height": 2160,
+   "ms": 13.685798, "mpixels_per_sec": 606.058923, "speedup": 0.986547661, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "avx2", "width": 3840, "height": 2160,
+   "ms": 4.077322, "mpixels_per_sec": 2034.27642, "speedup": 3.31141176, "max_diff": 0},
+  {"kernel": "sharpen", "algo": "avx2_omp", "width": 3840, "height": 2160,
+   "ms": 1.711057, "mpixels_per_sec": 4847.52992, "speedup": 7.89084876, "max_diff": 0}
+]
+  </script>
+  <script type="application/json" id="cov-data">
+[
+  {"algo": "scalar", "days": 1260, "assets": 128, "window": 60,
+   "ms": 290.941919, "gflops": 4.08966409547, "speedup": 1, "max_diff": 0},
+  {"algo": "avx2", "days": 1260, "assets": 128, "window": 60,
+   "ms": 77.629494, "gflops": 15.3273538019, "speedup": 3.74782706944, "max_diff": 1.62630325873e-19},
+  {"algo": "avx2_omp", "days": 1260, "assets": 128, "window": 60,
+   "ms": 36.468468, "gflops": 32.6269455575, "speedup": 7.9779035138, "max_diff": 1.62630325873e-19},
+  {"algo": "scalar", "days": 2520, "assets": 256, "window": 60,
+   "ms": 2370.777635, "gflops": 4.09774690658, "speedup": 1, "max_diff": 0},
+  {"algo": "avx2", "days": 2520, "assets": 256, "window": 60,
+   "ms": 499.432484, "gflops": 19.4517718235, "speedup": 4.74694320244, "max_diff": 1.89735380185e-19},
+  {"algo": "avx2_omp", "days": 2520, "assets": 256, "window": 60,
+   "ms": 249.509986, "gflops": 38.9357030384, "speedup": 9.50173447166, "max_diff": 1.89735380185e-19},
+  {"algo": "scalar", "days": 2520, "assets": 512, "window": 120,
+   "ms": 16450.004783, "gflops": 4.60039056026, "speedup": 1, "max_diff": 0},
+  {"algo": "avx2", "days": 2520, "assets": 512, "window": 120,
+   "ms": 5598.385255, "gflops": 13.517548949, "speedup": 2.93834811892, "max_diff": 2.43945488809e-19},
+  {"algo": "avx2_omp", "days": 2520, "assets": 512, "window": 120,
+   "ms": 1369.594295, "gflops": 55.2546451137, "speedup": 12.0108595977, "max_diff": 2.43945488809e-19}
+]
+  </script>
+  <script type="application/json" id="real-returns">
+{
+  "source": "Yahoo Finance",
+  "price": "adjusted close",
+  "return": "daily log return",
+  "sectors": [
+    {
+      "name": "Tech",
+      "tickers": [
+        "AAPL",
+        "MSFT",
+        "NVDA",
+        "GOOGL",
+        "META"
+      ]
+    },
+    {
+      "name": "Finance",
+      "tickers": [
+        "JPM",
+        "BAC",
+        "GS",
+        "V",
+        "MA"
+      ]
+    },
+    {
+      "name": "Energy & Industrials",
+      "tickers": [
+        "XOM",
+        "CVX",
+        "CAT",
+        "BA",
+        "GE"
+      ]
+    },
+    {
+      "name": "Defensive & Macro Hedges",
+      "tickers": [
+        "JNJ",
+        "PG",
+        "WMT",
+        "GLD",
+        "TLT"
+      ]
+    }
+  ],
+  "observations": [
+    ["2025-04-30",0.006089101482,0.003091276409,-0.000917738066,-0.008527676627,-0.009860099925,0.0,-0.002754444135,-0.002498894336,0.011586286989,0.015408398147,-0.025516586819,-0.02353409773,0.006065023435,0.00679011192,0.00517359866,0.002562264717,0.00190890361,0.012520128545,-0.007510353244,-0.008125796041],
+    ["2025-05-01",0.003851508967,0.073486049388,0.024397004071,0.015620380836,0.041407692957,0.009236838293,0.00724543285,0.011404027103,-0.008866926154,-0.002612572174,0.001419009882,0.001468931962,0.015050816737,-0.001911923117,0.010218631822,-0.011905951602,-0.016059930279,0.001643977925,-0.020991066504,-0.00508353614],
+    ["2025-05-02",-0.038077560086,0.022959710471,0.025564293795,0.016783244416,0.042444413808,0.022508002249,0.0221573964,0.021912783571,0.014926745217,0.02307482021,0.004056880773,0.016305684668,0.030489675479,0.013954385694,0.019888280063,0.010689725038,0.003369696158,0.013662442753,0.00174667359,-0.010883283402],
+    ["2025-05-05",-0.031964005443,0.00204260444,-0.005956720616,0.001096931099,0.003761698979,0.00019799307,0.001216704636,-0.011620030744,0.002987500628,0.00308775653,-0.02807136763,-0.021898852753,-0.001762473685,0.005377513302,0.005952431931,-0.007199795188,-0.010583962011,0.00585623933,0.029430400578,-0.005600959089],
+    ["2025-05-06",-0.001912458596,-0.006578703548,-0.002462931805,-0.005985935493,-0.020159517703,-0.013192432731,-0.006832518686,-0.018396791043,-0.00269983057,-0.003803146515,0.013847684678,0.000737861586,-0.006894398125,-0.002685141949,-0.001628534116,-0.003425263284,0.002640791357,-0.007883656497,0.027638515748,0.003318770569],
+    ["2025-05-07",-0.011450106873,9.2307399e-05,0.030531371105,-0.075366992418,0.016046118855,0.000561516792,0.002201279149,0.004649139014,0.006164443802,0.013045400911,-0.000955554637,0.001400029049,-0.001871528754,-0.0021533662,0.006307931855,0.018154972634,0.000251083499,0.002837297088,-0.015106592963,0.004218166465],
+    ["2025-05-08",0.006298629603,0.011061304293,0.00264470734,0.018975998163,0.002008664849,0.016227569816,0.016236818462,0.024660872648,0.004050588157,0.001393933389,0.0138600541,0.009163350217,0.012288060018,0.032553367406,0.021536544008,-0.010480759244,-0.004025924255,-0.014267045088,-0.019890788928,-0.011211710701],
+    ["2025-05-09",0.005252167197,0.001277283333,-0.006153310852,-0.009966554011,-0.009273491866,-0.001539759594,0.004556914112,0.002471819176,0.003608905429,0.00267655859,0.011622563409,0.010525288402,0.00421612919,0.016298428977,0.002188909035,-0.00929388948,-0.006259658157,-0.004899181175,0.007228485694,0.001494403215],
+    ["2025-05-12",0.061232625022,0.023717526997,0.053006389236,0.036699548532,0.076243140142,0.02716827312,0.03688023835,0.04185557685,0.009345263896,0.016793566303,0.017092942485,0.022349232009,0.050686524865,0.018710152951,0.018391386705,-0.000518805416,0.020342284492,0.000310185927,-0.028595551741,-0.009348531585],
+    ["2025-05-13",0.0101011322,-0.000267138671,0.054811427774,0.006729639552,0.02562928294,0.011318185408,0.020995750545,0.02086830344,0.002474079316,-0.002909408226,0.002744424482,0.005141554184,0.028746474686,0.024332582136,0.011940323422,-0.037680487855,-0.013578523605,-0.009033078465,0.00424994876,-0.004066647441],
+    ["2025-05-14",-0.002821750248,0.008424999939,0.040794189905,0.035953474149,0.005063257574,0.009949905809,0.010334892183,0.012818845087,0.000898110376,-0.005757305985,-0.008993270198,-0.004788556283,-0.008202797882,0.006370399618,0.007463787272,-0.014111466622,-0.004483131913,0.009859531937,-0.021262276626,-0.006658423203],
+    ["2025-05-15",-0.004153124996,0.002253520389,-0.003775373697,-0.008562951525,-0.023757272687,0.006940080577,-0.008079061302,0.00700618835,0.016250549557,0.015439733473,0.010089375146,0.004155992016,0.000428891338,0.007397368011,0.027132516591,0.02196244926,0.027402549243,-0.004969397554,0.015837869719,0.008751790748],
+    ["2025-05-16",-0.000898994908,0.002512705301,0.00421868608,0.013509324533,-0.005513098561,0.000261799591,0.0069608577,0.005069140464,0.007753510973,0.001853335908,-0.003598248878,-0.001125342882,0.010719533076,-0.002038529832,0.010408614353,0.011431103797,0.005342558356,0.019426043386,-0.012160689602,0.002668975563],
+    ["2025-05-19",-0.011808482618,0.010075170034,0.001254853916,0.002103714731,0.000140496901,-0.010066958214,0.001788455655,-0.010931464905,0.007585022732,0.005351812685,-0.016025656355,-0.013626013456,-0.002860393797,-0.002773287661,0.015030127512,0.007636123386,0.009084116758,-0.001222247121,0.012798420817,-0.002901092038],
+    ["2025-05-20",-0.009238916706,-0.001526631951,-0.008816543141,-0.01549102576,-0.005213213374,0.003015457827,-0.001788455655,-0.009484430385,-0.002885425721,-0.009079201949,-0.014379242698,-0.008848405148,-0.00877427676,0.011721524205,-0.000127554319,0.007643262076,0.005266141335,-0.003266569156,0.018450974484,-0.007231260039],
+    ["2025-05-21",-0.023329099764,-0.012297826809,-0.019386038213,0.027547472723,-0.002514626881,-0.017618857996,-0.032752623273,-0.021767985972,-0.023555182294,-0.020110986939,-0.012367711209,-0.012535465726,-0.020174189354,-0.021710312407,-0.007337865371,-0.003128670664,-0.001268683728,-0.014107344007,0.007351594562,-0.017237730722],
+    ["2025-05-22",-0.003618714173,0.005047235076,0.007784576889,0.013611160718,0.001682451453,-0.001418261274,0.001386371372,0.008005480601,-0.000921352767,0.001052867589,-0.006678568315,-0.001993686952,0.007794192095,0.000983704487,-0.014100787162,-0.003728015872,-0.002420846077,-0.005198566773,-0.008900989925,0.005226207634],
+    ["2025-05-23",-0.030711212662,-0.010342150507,-0.011661665853,-0.01414536728,-0.01505225047,0.000153367203,-0.002543120468,0.000518063781,-0.012452556049,-0.011572582591,0.000582458404,0.009196849224,-0.005228103416,-0.005175372178,0.010884190835,0.00216000215,0.005016788685,0.004264789779,0.021669792905,0.001657137524],
+    ["2025-05-27",0.024983750726,0.023077851567,0.031563083403,0.025955715975,0.024044382897,0.017414807865,0.023336792071,0.028315091929,0.016161154383,0.019277720293,0.004744549748,0.009403497508,0.023371194086,-0.006594147859,0.037891512627,0.01056145158,0.01139026729,0.012788976072,-0.017094433359,0.013859958533],
+    ["2025-05-28",0.001048274933,-0.007254603427,-0.005105251062,-0.00312812799,0.001959873317,-0.006808175406,-0.003624814436,-0.011910157307,0.001196046252,0.002381614169,-0.013714090553,-0.01321896845,-0.00576309341,0.002335236806,0.007786524783,-0.005365273544,-0.002387183127,-0.003490371505,-0.002268589174,-0.004325263451],
+    ["2025-05-29",-0.002347944853,0.002881985874,0.031973682516,-0.00290518214,0.00228126268,0.003334327676,0.00407707172,-0.005901355506,0.007394750599,0.003224644907,0.005664060183,0.013799283927,0.006559383633,0.032613673518,0.002009064101,0.007516102066,0.007144710061,-0.001440816376,0.005907233362,0.009212132059],
+    ["2025-05-30",0.004491091822,0.003655973615,-0.02960275744,-0.000698358573,0.003775675031,-0.001400562701,-0.002489682132,-0.002345360752,0.007669126704,0.013443483216,-0.003804949027,-0.00881268102,-0.010745708931,-0.004139526256,0.007141859113,0.010557480463,0.007859235158,0.016546253241,-0.006598665713,0.001507750203],
+    ["2025-06-02",0.004223040578,0.003491204701,0.016513523773,-0.015905528593,0.035516717782,0.002496841631,-0.001133579753,-0.002885479657,0.00035593059,-0.007507480472,0.007304507083,0.008304864743,-0.009701243423,0.019819621577,0.006363958834,0.001223328458,-0.012497485975,0.010579936884,0.026233913208,-0.00934990057],
+    ["2025-06-03",0.007753784375,0.00216232354,0.027568022388,-0.0170046213,-0.006054918798,0.006064822861,0.012848156173,0.008498645039,0.001477139321,0.001289457919,0.007251691573,0.012329391645,0.013629949447,0.009225725512,0.005601013844,-0.006326198658,-0.005558343946,0.002102652036,-0.008894994642,-0.001762994264],
+    ["2025-06-04",-0.002216253154,0.00194200171,0.004944690777,0.011189966571,0.031150971536,-0.007728651442,-0.00651608163,-0.007680607043,0.005832220906,0.003704704844,-0.014556198656,-0.015745020627,-0.000200308053,-0.006816965295,0.008044067838,-0.007801395046,-0.005408663122,-0.006321266208,0.006421313241,0.016103003313],
+    ["2025-06-05",-0.010856465084,0.008180047689,-0.013692494551,0.000951682862,-0.0048522367,-0.008628438323,0.000450652655,0.011069858001,-0.003348083859,0.002240240098,-0.004605099144,-0.003427217387,-0.001059844015,-0.014061948837,0.004136817493,0.002867476908,-0.01916416836,-0.014089742841,-0.005062672644,0.000694172057],
+    ["2025-06-06",0.01626523425,0.005756532582,0.012282172629,0.032001272842,0.01893959185,0.014327195605,0.01908231385,0.013313166101,0.0093625751,0.007962193761,0.023678965007,0.023890707222,0.012501870974,0.008479869537,0.014619477918,0.008876458137,0.007466012488,-0.005014464381,-0.013506882325,-0.012805723797],
+    ["2025-06-09",-0.012186471645,0.005025911949,0.006400720615,0.014990563653,-0.005245092608,0.003793375987,-0.002226067369,-0.000782211613,-0.009662366726,-0.009860016879,0.006690988108,0.00391489175,0.013269402918,0.031334970084,-0.016645947145,0.001289161404,-0.008941228904,-0.000205252308,0.004707437494,0.00105389936],
+    ["2025-06-10",0.00603783334,-0.003878545069,0.009281659159,0.014153521257,0.011944705224,0.006949095747,0.004891014721,0.002197973689,0.010957998341,0.008876769697,0.021208209579,0.018232847221,0.001395471649,-0.008217195251,-0.038147358076,0.00782859288,0.001720825495,-0.001334930147,0.000293467923,0.005136563246],
+    ["2025-06-11",-0.019380338355,0.00360345584,-0.007811037089,-0.007023616948,-0.011829483772,-0.001676764547,-0.008016067821,0.01501206053,0.007016195876,0.002033405504,0.019305036617,0.009926095454,0.012664427102,-0.008051590956,0.014440655449,-0.007635377192,-0.004492772548,-0.015741780101,0.005397696978,0.003023019462],
+    ["2025-06-12",0.002110664912,0.013137391853,0.015078607347,-0.009347140474,-0.00112432968,0.000335624742,-0.002462155499,0.001504820029,-0.005129712838,-0.00247459363,0.003834851262,0.001311441053,-0.006021355385,-0.049082262901,-0.022781192425,0.008976771602,0.006578505521,-0.010176989023,0.012343702323,0.011886242964],
+    ["2025-06-13",-0.013901322686,-0.008198562104,-0.021118050395,-0.005879443846,-0.015244750517,-0.012341182211,-0.011949269291,-0.018682220135,-0.051236591271,-0.047346133266,0.021547003724,0.006463378353,-0.010891215861,-0.016977627647,-0.014226302757,0.002804800978,-0.017931380586,-0.00412100808,0.013015494092,-0.009683016056],
+    ["2025-06-16",0.009977941799,0.008762303565,0.018977773585,0.011950977085,0.028568889368,0.020213302359,0.007231761532,0.023055888739,0.007426019548,0.011744907234,0.003205694305,0.000822059145,0.014983101472,0.006865305356,-0.000253712167,-0.012039201795,0.003736324886,-0.001589555021,-0.014361734304,-0.010128570102],
+    ["2025-06-17",-0.014109751839,-0.002298408621,-0.003947222741,-0.004649655798,-0.006988982786,-0.003111979644,-0.004061506288,-0.005125845642,0.006616913093,0.001370788039,0.013422911636,0.01912718564,-0.013220165442,-0.00716493498,-0.003345168892,-0.018466027157,-0.014777896267,-0.00042431387,0.000513062481,0.012095866214],
+    ["2025-06-18",0.004793160369,0.004591482373,0.009392237996,-0.015060181221,-0.002096134956,0.016339733674,0.018591731247,0.016827240142,-0.050023218185,-0.055456524228,-0.007130521845,-0.004444084736,0.005909557383,-0.01296697022,0.000593573366,-0.010887376559,-0.003159382637,0.008872919123,-0.005400182338,0.001732558422],
+    ["2025-06-20",0.02223551411,-0.005931295548,-0.011267387972,-0.039303822059,-0.019476406979,0.003789046634,0.00971736271,0.008714690561,-0.005331899125,-0.010749507792,0.013252172896,0.009135606238,0.001999124017,0.005398228905,0.014644876189,-0.006255908194,0.00668576097,0.01077367839,-0.000419106954,-0.001848357264],
+    ["2025-06-23",0.002484425213,0.017854078247,0.002222045873,-0.0087395616,0.02343542537,0.011820831891,0.017429600545,0.009443402579,0.015183769629,0.017446536205,-0.026145211508,-0.018151069069,0.015714127697,0.012798242849,0.034651900997,0.01016262789,0.012183421954,0.018042666997,0.003058490504,0.003232245975],
+    ["2025-06-24",-0.005973099442,0.00842116207,0.025543286797,0.009519475232,0.019380593167,0.010687613018,0.007745298719,0.023270883699,0.022664948891,0.027604845846,-0.030900297019,-0.022796369433,0.018370429956,-0.001839628199,0.003786035709,0.005733172195,-0.004169350825,0.001327354437,-0.015844238391,0.007234254128],
+    ["2025-06-25",0.006270800885,0.0043974944,0.042427086764,0.023174685587,-0.004954777046,0.009905788442,0.004063819853,0.011651908828,-0.018281693317,-0.014143721488,0.00027683639,-0.002231677106,-0.00386787645,-0.010204213011,0.004612426986,0.000591004056,-0.008705714639,-0.007579567934,0.003032702523,0.001257944246],
+    ["2025-06-26",-0.002782126656,0.010467719829,0.004590601672,0.016617687066,0.024269942308,0.016375773103,0.012936214062,0.02548359631,0.002227716586,-0.007101662968,0.014838156353,0.008412586804,0.02734226077,0.018332724124,0.004392100261,-0.001774684526,-0.002141028229,-0.012831483488,-0.001107660453,0.005015364627],
+    ["2025-06-27",0.000397877266,-0.003040166427,0.017457400293,0.028348542707,0.010330949531,-0.005695799736,-0.007189709632,0.005297496152,0.007428282336,0.008228773164,-0.005561420041,-0.004510470406,0.007383265653,0.057407946364,0.013887168009,0.002627994222,0.007723966768,0.01293407754,-0.018289975505,-0.006387542808],
+    ["2025-06-30",0.020136105773,0.002959777179,0.001520319557,-0.012966740357,0.006060912819,0.009705256018,0.004235449867,0.024226096687,0.018304651703,0.020895335291,-0.014550369541,-0.004181454776,0.009056685885,-0.023675904286,0.011252408566,0.002228336415,-0.003383631455,0.005229509033,0.01191330128,0.009792865978],
+    ["2025-07-01",0.012833427975,-0.010834362724,-0.030134959135,-0.002215472816,-0.025898468231,0.001723085529,0.017388262619,-0.001824224459,0.001182389163,0.004740154839,0.013269607147,0.016484639891,0.006956601932,0.001240077006,-0.03305932403,0.020540527362,0.011855069629,0.004693454806,0.008883435847,0.00247650902],
+    ["2025-07-02",0.021987257954,-0.001952844786,0.025440115287,0.015798180481,-0.007886799702,0.005460147341,0.011563072537,0.01325992637,-0.003522694784,-0.005487945247,0.016433205957,0.016420123438,0.019028846961,0.010620769956,-0.017295830016,-0.002311625492,-0.000124228485,-0.006433508607,0.005512375309,-0.006374028292],
+    ["2025-07-03",0.005211394451,0.015657967651,0.013203275531,0.004969737761,0.007594662934,0.018411733929,0.004506384572,0.010822781756,0.013014147535,0.013654713861,0.010302421438,0.002631908994,-0.001431732372,0.018180191892,0.008665089766,0.00288869789,-0.00229784754,0.007654185261,-0.006846293882,-0.006989376037],
+    ["2025-07-07",-0.017001623543,-0.002247741826,-0.006927296008,-0.015379839786,-0.000918297945,-0.013708405621,-0.005533423183,-0.017775353714,-0.006205477088,-0.007263932766,-0.009762187686,-0.006559127783,-0.016089025001,0.012472865393,0.008603190334,-0.004754711953,-0.002053850263,0.010014750214,0.000748500353,-0.009589339348],
+    ["2025-07-08",0.00028579443,-0.002212575649,0.011060928123,-0.013840420985,0.003224348923,-0.031981930618,-0.031523325732,-0.01938683598,-0.005877655272,-0.004753607225,0.027342978135,0.038855505672,0.007075589082,-0.000503262543,-0.006455515728,0.003343344467,-0.016395382843,-0.023010508483,-0.010498326963,-0.001278110684],
+    ["2025-07-09",0.005366233595,0.013778454692,0.017839921697,0.012878477384,0.016664427583,0.001342959958,-0.006596350718,-0.001033176659,0.009013167195,0.006087940099,-0.003421168923,-0.001436727693,0.019813143032,0.03630881245,0.013189225368,0.003140387145,-0.002346176765,-0.002888093647,0.004461316178,0.010407365567],
+    ["2025-07-10",0.005996984711,-0.004039912465,0.007462233842,0.005645853218,-0.007589098943,0.017607963189,0.002771570142,0.017870820055,-0.005268775121,-0.002817354611,0.009880723847,0.00748701582,0.015175903073,-0.002253241638,0.008908443136,0.008981851694,0.006139052448,-0.020348189574,0.002223316132,0.000689907564],
+    ["2025-07-11",-0.00590222355,0.003662495907,0.004984504441,0.014365368822,-0.013469641335,-0.004625903774,-0.005122849956,-0.005897916195,-0.022592363955,-0.023957523708,0.004341031941,0.007367557524,-0.005919523491,0.003311773111,0.01122076758,-0.005022415258,-0.009127125868,-0.00486109666,0.009555773019,-0.013890539276],
+    ["2025-07-14",-0.012101724025,-0.000596317669,-0.005167311303,0.007574294029,0.004741203009,0.006393943468,0.007249413617,0.011775197988,0.007359417979,0.005148848036,-0.013167878947,-0.023847978274,-0.000369671394,0.016049314611,0.026732089082,-0.000509936985,-0.021171555611,0.014512887914,-0.003662014424,-0.002100436921],
+    ["2025-07-15",0.002346093363,0.005551118697,0.039614395154,0.002420565058,-0.014714032329,-0.007474985408,-0.019738831126,-0.015242432519,-0.009978244496,-0.00482178278,-0.008905313369,-0.006350488172,-0.002788575086,-0.00221491269,0.008842472341,-0.010577488889,-0.007048630139,-0.004080211467,-0.004164364076,-0.0070331103],
+    ["2025-07-16",0.005008655322,-0.000395540521,0.003917358352,0.00531557099,-0.010585285629,-0.002550897807,-0.002603572469,0.008942065555,0.008264987994,0.009332147468,-0.006040800217,-0.005122962024,0.020159043591,-0.000434903703,0.005689012767,0.060089982272,0.006853653827,-0.002519080905,0.004975696789,0.001410565754],
+    ["2025-07-17",-0.000666382775,0.011953119708,0.009466601373,0.003328281926,-0.002136231329,0.014173839345,0.021279728707,-0.004213068583,-0.000257233003,0.000162084711,-0.0050917914,0.009691320967,0.012491956912,0.004773305301,-0.022414996348,-0.010983750337,0.012219271988,-0.000630823826,-0.002175898954,-0.000235226021],
+    ["2025-07-18",0.005508037638,-0.003229770903,-0.003416175729,0.008029620057,0.004083539324,0.004714443584,0.00635992099,0.00342272434,-0.002175137095,-0.005323650191,-0.035459202294,-0.0088912411,-0.010483683063,-0.00721210788,0.011422234006,0.004408045699,0.003468325083,-0.000420662227,0.002597547797,0.001526459437],
+    ["2025-07-21",0.006137041912,1.9554454e-05,-0.005992052368,0.026870129187,0.012263085669,-0.001030290036,0.003375573526,-0.003196174888,0.005400274973,0.00359427785,0.002594832358,-0.002402270579,-0.005180712635,-8.7162663e-05,-0.00155858537,0.004023669783,-0.000451509076,0.006501671363,0.015253192127,0.008876600444],
+    ["2025-07-22",0.008995503843,-0.009435384188,-0.02570985728,0.006501747247,-0.011510942598,0.001579573133,0.006089309047,-0.007949298517,0.002617952957,0.007382767173,0.004524615742,0.002402270579,0.017213791218,-0.003669779527,-0.014793354316,0.021487998567,0.0209997951,0.001879662791,0.009440183161,0.006028207348],
+    ["2025-07-23",-0.001166666751,0.001186790577,0.022202669483,-0.005818129354,0.012366261494,0.018123978842,0.00771547318,0.024135023373,0.009701164457,0.005941961727,0.012725124599,0.020320031601,0.024623140708,0.023359523733,0.016009999293,0.006943081951,-0.000252803955,-0.001775202548,-0.012478717462,-0.005563242979],
+    ["2025-07-24",-0.001822756817,0.009854990021,0.017183750187,0.01014639221,0.001708274734,-0.000708041761,0.005179728387,0.002310781993,-0.003722275037,0.0025051768,0.007792703251,0.017543788987,0.00450334597,-0.011222306572,0.018186124672,0.00271667371,0.003342809176,0.009569467903,-0.006137070329,-0.001744968196],
+    ["2025-07-25",0.000561108387,0.005524253859,-0.001382315135,0.00524210579,-0.002970330753,0.00695622464,0.001239304764,0.013534566873,0.008635808937,0.008341309955,-0.003526489591,-0.006373415916,0.009800158182,0.007710043056,0.013269340313,-0.007458814931,-0.003216249385,0.008965972145,-0.009293039491,0.006267498912],
+    ["2025-07-28",0.000794657699,-0.00235822397,0.018558796171,-0.003110700702,0.006921679917,-0.00113935397,-0.00455113145,-0.007338337923,-0.004407066175,0.000105860826,0.009376214035,0.00925694568,-0.001869189577,0.014271680643,-0.003614920481,-0.012436024449,-0.007545894293,0.001435271747,-0.006494663068,-0.006500171298],
+    ["2025-07-29",-0.013072614489,0.000136580331,-0.007040383913,0.016326676645,-0.024873756253,-0.004165657617,-0.00582244544,0.011445382995,-0.011828658313,-0.00876660812,0.012838948662,0.004787516662,-0.00669781271,-0.044678674277,-0.001109235114,0.011306421808,-0.003187701231,0.007349155762,0.002746613677,0.016744973516],
+    ["2025-07-30",-0.010563608598,0.001306300209,0.021197066834,0.003976762368,-0.006866438199,0.008681507174,0.000208485525,-0.001681841115,-0.001082439042,-0.007501649025,-0.008719628747,-0.022345419008,0.009419629895,-0.001062159306,0.011914915934,-0.005068983433,-0.024105291123,-0.007554192678,-0.017424424698,-0.005166808534],
+    ["2025-07-31",-0.007104864613,0.038715500704,-0.007840021114,-0.02384075437,0.106634157567,-0.011378630817,-0.01449143797,-0.009846376627,-0.015623988516,0.013077992175,-0.002326371821,-0.012581974518,0.008943605987,-0.01787038293,-0.009070583357,-0.015180965622,-0.015889586881,0.003988492105,0.006623418228,0.000575306297],
+    ["2025-08-01",-0.02532144917,-0.017757466672,-0.023608218792,-0.014539629264,-0.030761692438,-0.023463703664,-0.034653173373,-0.019565828076,-0.017873634737,-0.011683687009,-0.01807696828,-0.001584003088,-0.021530589817,0.000270417633,-0.006290733095,0.015599423551,0.001195628145,0.005191633159,0.020096397827,0.014116511392],
+    ["2025-08-04",0.004781579781,0.021760502074,0.035512020643,0.03076990451,0.034542839858,0.016757463968,0.004152465811,0.02293213647,0.008217061398,0.017562499164,-0.020921443514,-0.002380665561,0.011619142049,0.001980922902,0.025110875588,0.021929338515,0.000729801216,0.011106717855,0.005806339794,0.002729321942],
+    ["2025-08-05",-0.002116921993,-0.014839418867,-0.009713805512,-0.001898863414,-0.016768460505,-0.009869625327,-0.006345028335,-0.007077210526,-0.013891126919,-0.006638199123,-0.001211511677,0.013154571305,0.001221135589,0.011270263701,-0.014990756288,-0.001755360591,-0.001659715704,-0.002815491886,0.000803768098,0.003061220761],
+    ["2025-08-06",0.049653290014,-0.005338657593,0.00648637164,0.00726801539,0.011110773957,-6.8658021e-05,-0.00307756559,0.005298784861,0.006822436633,0.005444037455,-0.006830409434,-0.001700413437,-0.01510550141,0.000800145312,0.000587750166,-0.000878976024,0.015493033106,0.039971706252,-0.002123359734,-0.005790542702],
+    ["2025-08-07",0.031298774531,-0.007841120958,0.007496064962,0.002190448956,-0.013248098332,-0.015252119392,-0.011069449704,-0.006922928511,-0.022774620841,-0.013995796746,-0.005271672182,0.002484294219,-0.025094801379,0.010124580018,-0.000955382451,0.005495217702,0.004112901715,-0.002324610788,0.00840258668,-0.001709685853],
+    ["2025-08-08",0.041485375797,0.002301223589,0.010620037498,0.0246279797,0.009757539343,0.006322675133,0.023975653385,0.002123676904,0.014024012252,0.02307381797,0.007990638077,0.012006407508,-0.001439532028,0.007843148095,0.010931838539,0.010439015431,0.000130303125,0.00589796517,-0.000223604856,-0.004343801327],
+    ["2025-08-11",-0.008372393163,-0.000517225018,-0.0035092917,-0.002087357819,-0.004468698753,0.002766676901,0.003254862146,-0.002818595655,-0.002616489479,-0.00127184909,-0.009123987543,-0.010114719972,-0.019344503962,-0.013887840291,0.00069086236,0.002823136876,0.009530427097,0.001926229554,-0.014479017993,0.001145106455],
+    ["2025-08-12",0.010813842503,0.014215038472,0.00602384817,0.011574564456,0.031020610345,0.011297908181,0.028616168424,0.033012216487,0.0042556817,0.001027956904,0.002830705941,0.006430962607,0.010155170654,0.029005211876,0.015969139019,-0.006001236812,0.000709520459,-0.002987146458,-0.000907878503,-0.005047655876],
+    ["2025-08-13",0.015897320538,-0.016498354021,-0.008608789213,-0.006809760569,-0.012636342852,-0.007953540594,-0.005488737275,0.001760757636,0.017106549659,0.006457977293,0.013755977548,0.009216492773,0.002395934088,0.003261921918,-0.039276605352,0.009447016374,0.002061349693,-0.025708883866,0.00304464338,0.008246350748],
+    ["2025-08-14",-0.002359967257,0.003642958061,0.002365211377,0.004840752838,0.002624482221,0.012416930895,0.009899952429,0.003364790539,0.008546068631,0.010089072005,-0.002046693969,-0.004565373825,0.009143416355,-0.000771573584,0.003119607306,0.001718537866,-0.010804081824,-0.001387354696,-0.006358881636,-0.007441551393],
+    ["2025-08-15",-0.005125312705,-0.004430867707,-0.008662856453,0.004719211527,0.003955657497,-0.012554756304,-0.016270844464,-0.022302608858,-0.002956703238,-0.00353495633,0.000939487587,0.008918624799,-0.023532092174,0.008837679803,-0.006883230225,0.010929057758,0.004024672375,-0.006131146921,0.000585646786,-0.007150434538],
+    ["2025-08-18",-0.003027050348,-0.005919340869,0.008607895482,-0.00196366993,-0.023007637607,0.003573656087,0.020662686228,0.000328493782,-0.005034775664,0.00418559195,0.002157522123,-0.00788796248,0.011823259066,-0.012188193114,0.002237582055,-0.002210278215,0.00877214576,0.00697566355,-0.001562487589,-0.002897591652],
+    ["2025-08-19",-0.001430345797,-0.014276766289,-0.035625008269,-0.009529163726,-0.020924517211,-0.002988486274,0.003333541963,-0.013192735961,-0.000846578965,0.002342760255,0.006537740371,-0.010536418805,0.008325949319,-0.032402666865,-0.009431630797,0.008755806561,0.017063749511,0.005841904298,-0.005488312721,0.005786904713],
+    ["2025-08-20",-0.019931901615,-0.007976425186,-0.001367438663,-0.011225211268,-0.00501600506,0.005421142253,0.005599824725,-0.000970773648,0.004312489495,0.012171354851,0.010280311543,0.007994142565,0.010756921248,0.002751744331,0.001915961875,0.005832291632,0.0069831237,0.012557773377,0.010071289166,0.002190207782],
+    ["2025-08-21",-0.004923305455,-0.001288320624,-0.002397504476,0.002154990827,-0.011595371267,-0.002638316689,-0.001863180306,-0.006584981976,-0.000698104086,-0.00128313413,0.006429202125,0.015092426215,-0.006440227943,-0.005154599036,0.008483636014,0.000503133869,-0.00490194795,-0.045986264845,-0.003475929163,-0.004963724347],
+    ["2025-08-22",0.012636492828,0.005912300603,0.017055792859,0.031246296562,0.021006406574,0.016232752847,0.024965513807,0.03559075565,0.018307478877,0.01182327158,0.01859369108,0.016766436416,0.041666736302,0.024903343277,-0.00814587871,0.002009919752,-0.000378001098,-0.011602309851,0.010649518983,0.007379141832],
+    ["2025-08-25",-0.00263775146,-0.005872561847,0.010173476542,0.011578243088,-0.001975991858,-0.00453351591,0.0,-0.004187230532,-0.003491447604,-0.009646260922,0.004125171511,0.000126466247,-0.007765260949,-0.01422374609,0.000299966543,-0.004920258248,-0.01600960885,-0.00787985007,-0.002417757282,-0.002876017455],
+    ["2025-08-26",0.009420101995,-0.004412258467,0.010841300726,-0.00649624025,0.001061261348,0.012368060394,0.015442091512,0.013658485175,0.006742867832,-0.002700976875,-0.002239822039,-0.005323876936,-0.002408595186,0.034484711217,0.027122304674,-0.003506822156,-0.001153186827,-0.000208078825,0.007235805548,-0.000576234637],
+    ["2025-08-27",0.005132720023,0.009318297174,-0.000935696806,0.001640013376,-0.008951207223,0.002375050653,0.002583654424,0.000960772406,-0.002366275249,-0.001607078942,0.0112381258,0.011876271413,0.003264224149,0.003358461192,-0.002155940798,0.001698184833,0.006327241861,0.000312262154,0.002016693988,-0.001153373176],
+    ["2025-08-28",0.008940803974,0.00570654194,-0.007905767782,0.019851799016,0.004978466228,0.005963417579,0.002180961398,0.002065463644,-0.001399624707,-0.000304850727,0.005307417826,0.000502403193,0.005163665273,0.002289239824,0.009647697926,-0.007608249446,-0.008381182871,0.000312164677,0.007391652351,0.006556654983],
+    ["2025-08-29",-0.001807618617,-0.00580522302,-0.033811492776,0.005982848828,-0.016660277059,0.001161881619,0.004939392408,-0.002639845479,0.00547298764,0.008112871302,0.008258677722,0.008001922199,-0.037172732641,-0.006286704071,-0.00290260953,0.009755476449,0.008890574551,0.009011438063,0.009603638858,-0.007133607683],
+    ["2025-09-02",-0.010479431962,-0.003103378967,-0.019713042488,-0.007353952768,-0.004871638404,-0.005722724583,-0.006326790049,-0.019511596546,-0.004872845711,-0.005761564747,0.003493656365,0.00762963995,-0.007160797844,0.01143940035,0.000690050755,0.005010890758,0.006031399838,0.008930878133,0.023367402509,-0.007469766604],
+    ["2025-09-03",0.037382356098,0.000455189501,-0.000937307298,0.087429189176,0.00263548948,-0.00063430159,-0.007165551381,-0.00039673124,0.002282618155,0.002379589661,-0.024537667821,-0.023571757247,-0.0022378315,-0.021288269431,0.001958759268,-0.000337073187,0.001138551003,0.016118794935,0.007801481349,0.010917765011],
+    ["2025-09-04",0.005478240042,0.005171169691,0.006077030291,0.00708484487,0.015615922243,0.014287818685,0.011124415776,0.024794050816,0.000341882312,0.003969827446,0.004368834372,-0.002343535032,0.012210605515,-0.007039110384,0.022717006715,0.004260665907,0.006428145771,0.014872706251,-0.004428674737,0.007594915796],
+    ["2025-09-05",-0.000375410034,-0.025864628431,-0.027402286025,0.011555906765,0.005062974522,-0.031564121359,-0.011387559563,-0.014377159747,-0.02238595089,-0.019358825804,-0.028608084815,-0.025888736975,0.006782900455,-0.004952653221,-0.010828034364,-0.001847818501,0.00520020252,-0.00416993536,0.013257668007,0.015132045771],
+    ["2025-09-08",-0.007580086104,0.006443816333,0.007693803583,-0.003199488984,-0.000199397995,-0.005006042601,-0.006248165422,0.004918695021,-0.002684264855,0.004065451365,0.00565987878,0.00221023857,-0.000709221648,0.005819003501,-0.011453990499,-0.001682739071,-0.00633165297,0.017456816502,0.011323711366,0.013236429569],
+    ["2025-09-09",-0.014950578454,0.000421492615,0.01445168886,0.023604027921,0.017655201007,0.016724631272,0.016642112379,0.029315998589,0.004925128184,-0.004442120641,0.007256413742,0.005504266251,-0.011155264975,-0.006211033375,0.000688037995,-0.006589890432,0.002826179823,9.7858078e-05,-0.002272485609,-0.005699291521],
+    ["2025-09-10",-0.032791318334,0.0039247716,0.037753409491,-0.001921511697,-0.018080683729,0.008990964932,-0.003186646293,0.007381863667,-0.017211772693,-0.007942476233,0.016581138266,0.018808063179,0.011462646383,-0.008752024895,0.02562461095,-0.006633605324,-0.013320551445,-0.018550190323,0.003585769078,0.005699291521],
+    ["2025-09-11",0.014185287962,0.00127821912,-0.000846467078,0.005004857377,-0.001437076965,0.016565273832,0.012291976646,0.01949481882,0.01575709279,0.016009292685,-0.003205043931,0.002911045516,0.01983003443,-0.033656049649,-0.006549160697,0.015298455128,0.008101840685,0.022063345769,-0.001492492995,0.00666369463],
+    ["2025-09-12",0.017410565379,0.017588553329,0.003662286962,0.001787286252,0.006226288102,0.004408291652,-0.003355347873,-0.005968836317,-0.011890197887,-0.014233068604,0.000178218175,-0.007229793209,0.000324429528,-0.018581513119,0.000461728795,-0.00246799452,-0.00461272771,0.008149904226,0.001969631599,-0.004326320271],
+    ["2025-09-15",0.011173238756,0.010651230171,-0.00039385826,0.043913524985,0.01198467247,0.006462991832,0.000197708013,0.008552374799,-0.001120040024,0.004383969558,0.001692545177,0.00127203761,0.010190839478,-0.000880272661,0.017908149255,-0.003713626898,-0.006799270932,0.001930649565,0.010351078276,0.00233183455],
+    ["2025-09-16",0.006107237903,-0.012339161058,-0.016278063893,-0.0017900407,0.018527472054,0.000938369676,0.001382631977,-0.001564628636,0.002886260291,0.005917547094,0.020526697513,0.014076416716,0.010791714817,-0.003389263036,0.021354879841,-0.005312652897,0.007749111042,-0.002607388663,0.0020044006,0.002105258024],
+    ["2025-09-17",0.00352098336,0.001923270544,-0.026597223407,-0.006511062979,-0.004219516166,0.008245631302,0.01450153875,0.011001878862,0.017982804427,0.020607578173,0.00530508394,0.003441511985,0.022416797141,-0.001815428784,-0.011914845517,0.004184773631,0.01432245523,0.008185396382,-0.007745087571,-0.002548997974],
+    ["2025-09-18",-0.004655416572,-0.003083085314,0.034343820443,0.009969039681,0.005822851497,0.00473635505,0.01410249127,0.012624280319,-0.02343838121,-0.021238680522,-0.011866576074,-0.007838827042,0.035530397518,0.004787472291,0.025879641621,-0.017304547957,-0.018952048563,-0.006446357352,-0.004014356216,-0.010373216519],
+    ["2025-09-19",0.031530564278,0.018473298836,0.002436958987,0.010616800944,-0.002399630076,0.004935980126,0.002299237196,0.000857518196,0.010091393953,-0.003230044063,-0.009790587234,-0.016696082985,-0.000899877875,-4.6415644e-05,0.01354031629,0.011588499961,-0.008169682032,-0.012334398948,0.010551365297,-0.001907891312],
+    ["2025-09-22",0.042192921571,-0.006741788137,0.038530459205,-0.008634875692,-0.016455111464,-0.007461305018,-0.006335892066,0.000695405429,0.008017808533,0.000564638072,-0.007116204343,-0.001024874129,0.011847112493,-0.01664599917,-0.000398631273,-0.011301510166,-0.019216932881,0.004776923046,0.017158380368,-0.003601240252],
+    ["2025-09-23",-0.006463989189,-0.010198526542,-0.028617735529,-0.00345111821,-0.012837450162,0.000959625271,-0.004246214885,0.000943024761,-0.016572734945,-0.025155994461,0.017082348628,0.008741015618,-0.001780879575,0.019840531654,0.015198509999,0.013512520053,-0.003730762978,-0.002921963206,0.004078048498,0.006965586254],
+    ["2025-09-24",-0.008367387079,0.001804964789,-0.008215979663,-0.018123971078,0.00693894566,0.002172026568,0.0,-0.017376503578,-5.9145769e-05,-0.002037252522,0.005338979698,0.01111817819,-0.003124109075,-0.005748162626,-0.01759333357,0.000622833176,-0.000524664126,0.002046337774,-0.009104369004,-0.003813589008],
+    ["2025-09-25",0.017911617416,-0.006134665967,0.004060133631,-0.005477582516,-0.015567727551,9.5634008e-05,0.002897084198,0.002935979406,-0.011134262975,-0.002658150404,0.008950700179,0.00962812566,-0.013004891063,-0.007325732346,-0.010443841025,0.005868709751,-0.001773075239,0.003110056794,0.00415653849,0.0],
+    ["2025-09-26",-0.005504173008,0.008699205013,0.002809965124,0.003046832407,-0.006913807157,0.008292265092,0.006919098096,0.009704151608,0.007258970983,-0.00383240395,0.014003174452,-0.003490302308,0.004389480282,0.035561123477,-0.007430410977,0.011079002801,0.002297739364,0.001066907938,0.00575567472,-0.000899634879],
+    ["2025-09-29",-0.004040057329,0.006120512393,0.020331818861,-0.010151170302,-0.000470533071,-0.001171397728,0.004014203955,0.002004162314,0.008235771936,0.005311939055,-0.025926122405,-0.025676618341,0.012481965749,-0.01907249815,-0.003366045932,0.010572010747,0.006731440132,-0.000775779427,0.016361924999,0.008177771698],
+    ["2025-09-30",0.000785759258,0.006488986843,0.025677896588,-0.003900133857,-0.012207810277,-0.000824006191,-0.015960312025,-0.009709792336,0.003580085705,0.001178615299,-0.012953478212,-0.005202483255,0.011678448031,-0.005774888375,0.0241916513,0.020706865744,0.00078125756,-0.000194076256,0.008503744538,-0.002904937278],
+    ["2025-10-01",0.00321511937,0.00339208683,0.003531083761,0.007376969083,-0.023476632903,-0.015076659095,-0.017796558633,-0.013705537348,0.018717513756,0.008682361261,-0.006763487314,-0.004582486359,0.007662142915,-0.002923255148,0.000199479539,0.003392069276,-0.003063667387,-0.010730732568,0.001574132605,0.002579161084],
+    ["2025-10-02",0.006555158613,-0.007668105967,0.008773622694,0.003220668129,0.013445339125,-0.010222451179,-0.003954171637,-0.007834404229,-0.00541949685,0.006185184812,-0.006270115242,-0.007858463367,0.020074969507,0.010309111855,-0.004764098764,-0.00037638509,-0.007404282088,-0.002553337843,-0.003488904306,0.002907760792],
+    ["2025-10-03",0.003455292586,0.003116741785,-0.006746211316,-0.001384788561,-0.022941874368,0.008031459468,0.003164587158,0.013508858322,0.011181692269,0.005389679561,0.017546725652,0.001172861386,0.014730914139,-0.005210578894,-0.008215305505,0.014201309755,0.001445853244,0.003631645326,0.008000845596,-0.001900253852],
+    ["2025-10-06",-0.005167960925,0.021455759121,-0.011148224802,0.020493597223,0.007151808762,0.002104474354,-0.004949020288,0.008571039628,-0.001601938962,-0.002829293578,0.008265143929,0.003056307557,-0.004973708077,0.015733153397,0.004099216496,-0.002547743876,-0.012290360529,0.006153195514,0.018670357712,-0.007975328009],
+    ["2025-10-07",-0.000818412504,-0.008721841373,-0.002698418195,-0.018823975982,-0.003611507258,-0.004830774047,-0.00198639356,-0.008988746283,0.008949615066,0.001777971339,0.000525334067,0.005761874578,-0.017656682049,0.00946677473,0.011734318613,0.003872025461,0.014061936113,0.005244263315,0.005146197838,0.005735123518],
+    ["2025-10-08",0.00614139949,0.00165881553,0.021756919284,-0.004649448647,0.006652899029,-0.011966433782,-0.008988472714,-0.016780436737,-0.003012322312,-0.005881070676,-0.002102717009,-0.007581473187,0.031170692677,0.015655371337,0.002713883334,0.004226499998,-0.01220205137,-0.003298776941,0.016356457715,0.000784570696],
+    ["2025-10-09",-0.015700452054,-0.004678757131,0.018130898779,-0.012712300016,0.021594583559,0.004921670979,-0.001003663852,0.004433155824,-0.0123712787,-0.019522977462,-0.009782820783,-0.013753719422,-0.003511322503,-0.042243238848,-0.010666188996,0.00730099994,-0.000730350273,-0.011042297935,-0.018625225753,-0.000784570696],
+    ["2025-10-10",-0.035132113829,-0.022142271776,-0.050099648063,-0.020749517121,-0.03921797462,-0.015303064771,-0.023162273886,-0.020203808141,-0.009816299764,-0.012602323558,-0.019496233366,-0.01823432998,-0.018272997432,-0.02470073475,-0.026607791042,-0.001885763166,-0.00592788904,0.000687631766,0.01004705886,0.016018248962],
+    ["2025-10-13",0.009697249885,0.006029275023,0.027782593273,0.031538685628,0.014637877825,0.023257453913,0.004307154398,0.028909794579,-0.001019016539,0.00315212832,0.013544586313,0.020210886819,0.027028232619,0.022661608805,0.020509468951,0.000943161816,-0.014806071169,0.002745657743,0.024010471635,-0.000551833125],
+    ["2025-10-14",0.000443998391,-0.000934245055,-0.045019226575,0.005310419437,-0.009899271042,-0.019310537251,0.024862281201,-0.020571555424,0.014689173208,0.015401760432,0.00044544092,0.002957371891,0.044008949195,-0.005862365019,0.00853400357,-0.00026181345,0.011259131392,0.04864092059,0.007115811676,0.003196772035],
+    ["2025-10-15",0.006316591851,-0.000272560065,-0.001111554302,0.022479235476,0.012480738266,0.011879608602,0.042792548772,-0.00367851003,-0.007751329685,-0.009038417584,-0.00607421396,-0.001839184421,0.0123974242,-0.001400901698,0.00013331872,0.001675259462,-0.011733942348,0.016833524084,0.017183910832,-0.002203585446],
+    ["2025-10-16",-0.00760891774,-0.003551202659,0.010950213742,0.001711453934,-0.007666342518,-0.02366747807,-0.035829384042,-0.012896403557,-0.030218710897,-0.023241906938,-0.008728980996,-0.002633152474,0.012855961275,-0.009908745813,-0.000933502182,0.004957097208,0.014679465672,-0.023759691479,0.023117985169,0.007472392688],
+    ["2025-10-17",0.019370624014,0.003843391386,0.007725439043,0.007290598543,0.006787971407,-0.003288057793,0.016516291273,-0.009702803169,0.019165270035,0.019967133014,0.014357754036,0.008989741423,-0.0259930691,0.004943178143,0.001000154878,0.005709260695,0.011960138357,0.011764709735,-0.018996349267,-0.001533899243],
+    ["2025-10-20",0.038680956471,0.006230566155,-0.003170611778,0.012749049278,0.021048525779,0.0160023358,0.014711892655,0.016577991805,0.007343684703,0.009562523146,0.004090030643,0.009104074861,0.010617534091,0.018057102662,0.008426958973,0.002584396795,0.003692164985,-0.006331952922,0.035755074749,0.003830301739],
+    ["2025-10-21",0.002019128274,0.001682113252,-0.008136344832,-0.024024351452,0.001501299856,-0.017583208153,-0.010042583125,-0.005701914663,0.008097041371,0.009961635348,8.8670289e-05,-0.004476580583,-0.012369527128,0.002027217708,0.012965748691,-0.009543602986,-0.002240213004,-0.007783639596,-0.066427122203,0.004903524992],
+    ["2025-10-22",-0.016576908272,0.005548004465,-0.004869519083,0.004898932949,0.000190906871,-0.010081224963,-0.008185693564,-0.019128314375,-0.005342547696,-0.001172043358,0.017589097425,0.011507724399,-0.020683289645,-0.00308861918,-0.028917490729,0.005509079729,0.00381813872,0.008624015805,0.000106050325,0.000651856859],
+    ["2025-10-23",0.004362623005,3.8494418e-05,0.010374291393,0.005507487993,0.000804147823,0.001460970973,0.012833151392,0.008265583353,0.001735919763,0.004209324166,0.011010549295,0.006343545331,0.012741718464,0.005433331043,0.028134507,-0.002438994639,6.5861706e-05,-0.002616914387,0.003994370253,-0.006866878364],
+    ["2025-10-24",0.012404415746,0.005841877521,0.022258093015,0.026668453882,0.005922419467,0.01983324443,0.015528043589,0.043143215543,0.004096023131,-0.000174522126,-0.005100073393,-0.006407794049,0.004275161873,0.016305707168,-0.008258758707,-0.010813224709,0.008806336902,-0.006478014366,-0.00335846605,0.000437531936],
+    ["2025-10-27",0.02253537198,0.014993808959,0.027692035714,0.035340344965,0.016734472343,0.012273023066,0.008523677836,0.007764316567,0.001265902861,-0.002286052197,0.004755143765,-0.00180156897,0.008268291094,0.007426584708,0.029091839054,-0.000525318238,-0.004930327092,-0.016141561461,-0.028234396068,0.003383239892],
+    ["2025-10-28",0.000706649482,0.019654420892,0.048618630279,-0.006707023334,0.000825444276,0.003970297885,-0.00283328386,0.002654833934,-0.002648629074,-0.0112978515,-0.00787979038,-0.007433430615,-0.0049451142,0.001478734971,-0.009797153729,-0.01786755057,-0.002441426054,-0.0125219145,-0.00719182971,0.002611466352],
+    ["2025-10-29",0.002598869938,-0.000959989368,0.029457713554,0.02619890211,0.0003060663,0.000491171775,-0.005500169337,-0.011465797561,-0.016333255785,-0.020259144414,0.012268942648,0.006273540782,0.110060910713,-0.044639028115,0.014389633059,-0.001766902023,-0.017325644923,-0.006905550232,-0.003794458273,-0.010157909008],
+    ["2025-10-30",0.00628335418,-0.029590276953,-0.020248026174,0.024855206017,-0.120302373371,0.01278161296,0.00852191653,0.009026089378,0.010928041863,-0.001624232499,-0.015229234627,-0.010239128527,-0.004004524578,-0.065294182596,-0.01129574898,0.013044127821,0.005429895502,-0.002247237061,0.019451474207,-0.005835288428],
+    ["2025-10-31",-0.003802210222,-0.015236597959,-0.001973325961,-0.001030900625,-0.027564411006,0.005414475747,0.007888878142,-0.001000163993,-0.012511583057,-0.003057071844,-0.002881414099,0.02699043393,-0.010151771526,0.00468713113,-0.005809093319,-0.000952395764,0.005267443848,-0.010324102797,-0.005445349766,-0.002985911156],
+    ["2025-11-03",-0.00489417245,-0.001507385041,0.021448381315,0.008957238792,-0.01654699734,-0.005705326434,0.002055955685,-0.004889264894,-0.01133365194,-0.014451963129,-0.00526035141,-0.023609157616,-0.011621878322,0.017408032444,-0.001068844587,-0.013915470706,-0.015751473008,0.004043857043,0.00179129826,-0.002504271143],
+    ["2025-11-04",0.003672816334,-0.00523585146,-0.040393094004,-0.022022662785,-0.016426926367,-0.000323322556,-0.000373595089,0.006737114114,0.010041428702,0.015827929729,0.003334670434,-0.004228515148,-0.041162232609,-0.032292919818,-0.014425290004,0.003216111692,-0.005759197327,0.006671360575,-0.017672437504,0.002226496052],
+    ["2025-11-05",0.000370444272,-0.014038547593,-0.017669982484,0.024099913934,0.013663270326,0.007826945723,-0.020568679692,0.002853711783,-0.000764190827,0.001012554832,-0.004038118197,-0.004770418961,0.038635341612,-0.002173569418,0.00298685024,-0.004613057409,-0.009421188462,-0.007853177586,0.011498013266,-0.010956171221],
+    ["2025-11-06",-0.001370784389,-0.020035407904,-0.037208510816,0.001546569161,-0.02711173288,0.005567228286,0.015888425056,-0.006971714376,-0.009099148087,-5.406735e-05,0.007187298322,0.00183256426,0.001106314074,-0.005683538749,0.000524280402,0.005201551968,0.002329650795,0.002067339756,-0.001201240777,0.008952717072],
+    ["2025-11-07",-0.004830523104,-0.000563387112,0.000372148968,-0.021009610916,0.004465383527,0.002517252668,-0.001690332833,-0.001575740585,-0.002793540308,-0.00237073324,0.023477763654,0.013508248929,-0.011793059292,-0.00966487228,0.006530168086,-0.002141634692,0.005799851758,0.008909861578,0.00610037628,-0.002119125688],
+    ["2025-11-10",0.004538341317,0.018308928907,0.056316605553,0.039623585505,0.016035873254,0.008493273038,0.004126737525,0.013716228854,-0.003487910317,0.001792018433,0.008494703168,0.004055727337,0.013669101841,0.001027153032,0.015084225789,0.009813979793,-0.010120499955,-0.001658366024,0.026974026331,-0.000223247505],
+    ["2025-11-11",0.021371197333,0.005282364946,-0.030037230283,0.004162255649,-0.007435460289,-0.004015751875,0.003923457601,0.01631137317,0.012081405702,0.009700372437,0.013109518562,0.003783492988,-0.005128211655,0.002051224507,-0.003918666018,0.028360961477,0.020678110352,0.009909713266,0.003930081509,0.00456819566],
+    ["2025-11-12",-0.006487900082,0.004824431655,0.003307854779,-0.015916761189,-0.029239534967,0.015062481513,0.008910403506,0.034758056376,0.001860731687,0.005144739472,-0.013955749026,-0.018866045362,0.008922515975,0.001484442857,-0.005486323607,0.002884945754,-0.00357440729,0.0,0.015982361021,0.001776902752],
+    ["2025-11-13",-0.001903275642,-0.01547693322,-0.036466960988,-0.028801809346,0.00144400773,-0.034707893444,-0.023182997094,-0.040711826384,-0.008296815114,-0.010136065545,0.00565614431,0.01463295586,-0.034568682304,-0.004716980468,-0.015819080279,0.0044143935,-0.000337726522,-0.008738701782,-0.008115943871,-0.008245298083],
+    ["2025-11-14",-0.001980199112,0.013597037672,0.017558678228,-0.007784072009,-0.000705162896,-0.019149630478,-0.004929786487,-0.018278968849,-0.018195961366,-0.017870397391,0.012908901672,0.013026832455,0.000866864936,-0.000308391458,0.002134656418,0.003476578708,-0.001961980706,-0.000585334334,-0.018212761198,-0.005722180335],
+    ["2025-11-17",-0.018338319498,-0.005286717304,-0.01895101104,0.030673904332,-0.012299448575,-0.010728916953,-0.021712814674,-0.019598885446,-0.013023024329,-0.016405664023,-0.013588475793,-0.017923803832,-0.003580239326,-0.014029721494,-0.015505743547,0.018457807526,-0.012606988198,0.004575738709,-0.011530197275,0.002472359149],
+    ["2025-11-18",-7.4999638e-05,-0.027366515976,-0.028483458101,-0.002599532637,-0.007201770227,-0.003201190315,0.003103209982,0.000953670537,-0.014128515383,-0.017418030034,0.011406467224,0.003325238659,-0.009409104913,-0.011430455104,-0.013822480272,0.002102135779,0.00799164671,-0.0152690323,0.007238670232,-0.000336829089],
+    ["2025-11-19",0.004179254163,-0.013599887839,0.028054506309,0.029564265213,-0.012407475716,0.012809683436,0.007331644528,0.012405215103,0.00911210988,0.005255439013,-0.014214610661,-0.012577060733,0.011327424287,-0.020942378977,0.016118848454,0.01247191805,0.0,-0.007722767851,0.001628125845,-0.0020231808],
+    ["2025-11-20",-0.008638602473,-0.016130754681,-0.032032400229,-0.011541375735,-0.001983789205,-0.016255683444,-0.019802609322,-0.015759999182,-0.00108049898,-0.004686943893,-0.002816118243,-0.009205004935,-0.012699963231,-0.034625964015,-0.034495439636,0.002761461556,0.008130471631,0.062604708926,-0.000293368594,0.003930291076],
+    ["2025-11-21",0.019489565602,-0.013276690439,-0.009790852496,0.034665881844,0.008619190038,-0.001207287934,0.010920487978,0.000426557214,0.012919295036,0.02344067745,0.000512648211,-0.002197971962,0.007842843734,0.001782288897,-0.011002554553,0.004078922352,0.018254692347,-0.016853082785,-0.0015485295,0.003021179635],
+    ["2025-11-24",0.01618574302,0.003974101825,0.020308811438,0.061225086342,0.031146300963,-6.7009927e-05,0.007150560455,0.021320583274,0.00401654588,-0.004730197501,-0.0095259196,-0.001534605803,0.016522403345,-0.003232831777,0.02273559461,0.010489234863,-0.026453318369,-0.012035617706,0.01572002943,0.00568228276],
+    ["2025-11-25",0.003798123142,0.006288208229,-0.026252101685,0.015140063319,0.037097924703,0.016639307636,0.010535409968,0.014576244043,0.015757471033,0.015899813908,-0.012669449646,-0.008180245642,0.012448950105,0.018365420195,-0.002076469746,0.009333687006,0.010221194837,0.027861086299,-0.000315740611,0.002552094431],
+    ["2025-11-26",0.002091849594,0.017683795848,0.013628308847,-0.010848731549,-0.004110727014,0.015197509891,0.009671063561,0.016919116033,-0.002214596711,-0.002821929928,0.00226797224,0.006576219082,0.01248761895,0.024259342811,0.010778584455,0.004297068574,-0.001617791205,0.019436126458,0.00796652174,0.004422748263],
+    ["2025-11-28",0.00467306979,0.01331980523,-0.018250458004,0.000718499755,0.022379975887,0.01752842126,0.012378395837,0.012216532281,0.001945443609,0.010224062306,0.009970199127,0.010777161553,0.003532104233,0.011066307023,0.006150694536,-0.003088189541,-0.000607068907,0.012841158065,0.012347782735,-0.004755372659],
+    ["2025-12-01",0.015126024569,-0.010769013541,0.016362511121,-0.016659957657,-0.010987040118,-0.013376294781,-0.007671632873,-0.018547802118,-0.012183669438,-0.011987402767,0.006106250729,0.009286346832,-0.013463856242,-0.013530240184,-0.034080747146,-0.007665248243,-0.004871461677,0.009187515484,0.004809481913,-0.012527016953],
+    ["2025-12-02",0.010855777994,0.006675317892,0.008522917623,0.002917360244,0.009674190428,-0.00337226947,-0.000939538023,0.010295677688,-0.002333353794,0.003560035187,-0.01077547164,-0.015126176157,0.025050668362,0.096645170669,0.003011617642,0.000389728013,-0.010774145771,0.007859334891,-0.006460877305,0.000450557467],
+    ["2025-12-03",-0.007153588884,-0.025359647741,-0.010358734078,0.012023303255,-0.011657805526,0.013709720565,0.016778953204,0.025864425096,-3.0327019e-05,0.014223128258,0.020757253579,0.008878936605,0.0153671406,-0.013924580789,-0.00287303038,-0.000438369325,0.005810663944,0.017635634073,-0.000930050586,0.002811081401],
+    ["2025-12-04",-0.012215770803,0.00648880466,0.02093967665,-0.006308296753,0.033712403671,0.012638670616,0.00129336782,0.001504942275,-0.007644232825,-0.020839499331,-0.005618516107,0.004409923113,0.012867185102,-0.003313463075,0.011613767565,-0.013977261895,-0.009244527657,0.00375134143,0.0006459865,-0.005404248961],
+    ["2025-12-05",-0.006863527725,0.004813296588,-0.005303642804,0.011426004,0.017813944874,-0.003359029094,0.001298234813,0.019771515642,0.012577197777,0.005901706351,-0.005135103639,-0.01495407097,0.006687064249,9.9089919e-05,-0.027511154438,-0.002720075671,-0.01322699038,0.002348340031,-0.001783943581,-0.004639323414],
+    ["2025-12-08",-0.003197668428,0.016137039502,0.017067518173,-0.023126946503,-0.009879200341,0.000539537628,-0.000927118022,0.014094661923,-0.013372361066,-0.009355719774,-0.004816901302,-0.008637357513,-0.01111985819,0.021463019325,0.011381036634,-0.001536338405,-0.036272031493,-0.013556972867,-0.002642939358,-0.00329443558],
+    ["2025-12-09",-0.002558291599,0.00203446553,-0.003130726074,0.010653169565,-0.014866967176,-0.047757878712,-0.006701555811,0.011346682576,-0.001040696914,-0.00536191992,0.019383292916,-0.001480407386,-0.003594136585,-0.029020377887,-0.006567785304,-0.008267362542,0.009281667013,0.013122436643,0.005124051609,0.001023772679],
+    ["2025-12-10",0.005755960027,-0.027737787064,-0.006454195351,0.009822950158,-0.010450751319,0.031445867513,0.010035423708,0.014339125197,-0.002361281085,0.002433909464,0.010849951225,0.019473846536,0.034705981035,-0.008268828149,-0.006011456695,0.032376693989,0.00135985756,-0.016474262509,0.004250103469,0.003857443284],
+    ["2025-12-11",-0.002694064165,0.010207648795,-0.01562921033,-0.02459667572,0.003960600414,0.023172727602,0.008836639598,0.024208676068,0.059300180365,0.044480930075,0.0,-0.004567672187,0.016536120447,0.009964308734,0.01685297214,0.016661087036,0.006700409669,0.020464225308,0.010712248979,-0.001359943258],
+    ["2025-12-12",0.000898828072,-0.01027034144,-0.033209914396,-0.010101021964,-0.013077155676,0.003585409131,0.010574331689,-0.025649077322,0.006344848003,0.015079972438,-0.006041259876,-0.004855256971,-0.045320388125,0.018119916453,0.038731194626,0.007448080556,0.014668714155,0.012199198449,0.005578987508,-0.009685014766],
+    ["2025-12-15",-0.015098296696,-0.007783057251,0.007229990018,-0.003465565375,0.005893686751,0.004698204163,0.003439903071,0.001834010967,-0.002706084574,-0.004907815025,-0.008961043909,-0.00126746868,-0.013691141422,0.005465003861,0.003894930786,0.012166811856,0.015904853853,0.000770987725,0.000909927154,0.000686820316],
+    ["2025-12-16",0.001822298846,0.003301069794,0.008078938497,-0.005367676776,0.014778139599,-0.01406632411,-0.009442636142,-0.011805274569,-0.005144452572,-0.005479380961,-0.026503070797,-0.020570475361,-0.001408442184,0.005870843354,-0.007503703189,-0.023001429503,0.000551078589,-0.011799843647,0.000227429564,0.005476921744],
+    ["2025-12-17",-0.010138113219,-0.000566946822,-0.038896593301,-0.032657165635,-0.011709488237,-0.001807921602,-0.004754966198,-0.007787681118,-0.002030438168,-0.000972316845,0.023526493666,0.018699626935,-0.0470010417,-0.001840039619,-0.022170183993,0.004909104643,0.017746658448,0.002077321468,0.008551559439,-0.000910679286],
+    ["2025-12-18",0.001286583304,0.016373637866,0.018546901354,0.01916008915,0.022756715078,-0.006305987215,-0.005330410443,0.004540699607,0.00463490752,0.001307820866,-0.007437461923,-0.012314791037,0.006987507668,0.009358497693,0.032029986086,-0.009650323358,-0.015613998323,-0.007202188308,-0.001804831429,0.004772066118],
+    ["2025-12-19",0.005422955001,0.004000457613,0.038582244484,0.015419788004,-0.008585156075,0.013360771939,0.018442979577,0.019415366396,0.009320268107,0.010576007667,0.00128619981,0.000406191547,0.018195812333,0.027514450128,0.018131578012,-0.009356653304,-0.007310915094,-0.004101337927,0.001128353513,-0.003739391627],
+    ["2025-12-22",-0.009914948448,-0.00206009489,0.01480776368,0.008493536175,0.004135572845,0.018366901479,0.010976265042,0.006159228924,0.008098851559,0.006045752806,0.012434223503,0.013779447916,0.010685155549,0.012809952011,0.024183559163,0.004592848305,-0.012328342599,-0.015509721296,0.022819254559,-0.002172599512],
+    ["2025-12-23",0.005116449936,0.003972114206,0.029607940479,0.01464464486,0.005186713281,0.008751745932,0.001609326385,0.003009852431,0.003657073508,0.00112846825,0.010691541189,0.00472838123,1.7227118e-05,4.6160924e-05,0.002538620029,-0.007456011428,0.003428152264,-0.015212793066,0.013165297757,0.001601348892],
+    ["2025-12-24",0.005309754431,0.002400295099,-0.003176134352,-0.000827432262,0.003917534732,0.009891777952,0.004990148855,0.010008416019,0.004968241729,0.005364263396,-0.001676121288,-6.6305761e-05,0.002298056205,0.006022856896,0.003859141449,0.009672261115,0.009107988325,0.006381740538,-0.004142651509,0.00603893279],
+    ["2025-12-26",-0.001498596291,-0.000635448237,0.010128322493,-0.001848258795,-0.006401936407,-0.003835105134,-0.001423197935,-0.004114816043,-0.000394400078,0.000258736972,-0.000923042602,-0.003194499312,-0.001302769421,-0.007915371269,-0.00509571164,-0.000722119567,0.001728526319,0.001164124156,0.011609088487,-0.00329970225],
+    ["2025-12-29",0.001315939012,-0.001251388894,-0.012198191997,0.000159450461,-0.006959297342,-0.012767653043,-0.014706186236,-0.01651866241,-0.001099128935,-0.002937271759,0.01185121775,0.006445025992,-0.007558481354,0.003735380091,-0.010218055157,-0.000337232729,-0.0011751162,0.007045132398,-0.044504079618,0.003753905815],
+    ["2025-12-30",-0.002487143041,0.000779729351,-0.003619380891,0.000924409064,0.010961540564,-0.001019814175,-0.001265447153,-0.00873587195,-0.002795694871,-0.000831035539,0.003809171172,0.008704165715,-0.002110627596,0.00573725039,0.000673826347,-0.003136534727,-0.003603415378,-0.005435591885,0.000727303289,-0.00238723455],
+    ["2025-12-31",-0.004477546113,-0.007949740838,-0.005560890583,-0.002712001194,-0.008838430421,-0.003717189483,-0.00507800417,-0.006147155615,-0.008263256409,-0.011390879316,-0.005386799754,0.000656541829,-0.007859214063,-0.006335840938,-0.012132728978,0.000193291433,-0.005150268001,-0.004567121585,-0.006488999254,-0.007999102546],
+    ["2026-01-02",-0.003131270185,-0.022330974059,0.012521886503,0.006845581944,-0.014773267947,0.010066457945,0.017125297702,0.039417654578,-0.01213451151,-0.013668525701,0.019013757936,0.022640340231,0.043617322352,0.047886193032,0.040464784673,0.001931012507,-0.010663256754,0.012044540677,0.004958545328,-0.001492712121],
+    ["2026-01-05",-0.013933706719,-0.000190259953,-0.003873106261,0.00440098775,0.012801944835,0.025959644113,0.016661058852,0.036616029025,0.020906641964,0.009614072988,0.021854797989,0.049736590444,0.029133141919,0.001579296679,0.011068675543,-0.014769833187,-0.010065279021,-0.000443509123,0.02597293818,0.004928749818],
+    ["2026-01-06",-0.018504618773,0.011898874041,-0.004688755678,-0.006974544887,0.002773901153,0.006205498796,0.006308105263,0.007384783097,0.010571315585,0.020489703055,-0.034985925135,-0.045639754635,0.011281733054,0.007467735429,0.009879544947,0.002346562667,-0.003282297965,0.014358220482,0.010755105002,-0.002060278206],
+    ["2026-01-07",-0.007767420468,0.010312074416,0.009937622051,0.024014279703,-0.018223823493,-0.023036083277,-0.02852522756,-0.015238959007,-0.004709538821,-0.000724046824,-0.021375167295,-0.008596962945,-0.043578278306,-0.007511613854,-0.011978403945,0.013098154815,-0.013455915523,-0.01426946205,-0.009605943618,0.005826360208],
+    ["2026-01-08",-0.004967452611,-0.011148451413,-0.021756852573,0.010688665767,-0.004062540015,0.00852661745,0.009658413852,-0.006599711263,-0.010309170384,0.000258527312,0.036623905558,0.02576070174,0.019275873638,-0.003249136709,-0.028838619885,-0.008421332763,0.024968192754,0.003100166326,0.005507322733,-0.005024540625],
+    ["2026-01-09",0.001273017492,0.0024442482,-0.000973240996,0.009571818697,0.010776676157,-0.001820968076,-0.005891282906,0.004429508143,-0.007008569241,-0.006339012407,0.013736402971,0.017799875263,0.015484795941,0.030960858093,0.022484224452,-0.006631844827,0.00239935593,0.012829688134,0.007215903791,0.006618051984],
+    ["2026-01-12",0.003387007855,-0.00439125398,0.000432696063,0.009963157479,-0.017127529696,-0.01438036832,-0.011887861535,0.011194046284,-0.018962399374,-0.016220157811,-0.004665372576,0.001417585993,0.019481283945,0.022263426693,0.0079906883,0.025743404149,0.0111453224,0.029593587079,0.018549616737,-0.002961453895],
+    ["2026-01-13",0.003069324032,-0.013736555361,0.004693098118,0.012308768492,-0.017092975629,-0.042783473709,-0.011847307736,-0.012078340053,-0.045665745123,-0.038321211647,0.020035005649,0.009380550978,0.010676881456,0.019572866503,0.009395241259,0.01856587958,0.005422196711,0.020056908156,-0.001422051509,0.001709365132],
+    ["2026-01-14",-0.004184172679,-0.024279477598,-0.014473707898,-0.000387053379,-0.024981157457,-0.009793768818,-0.038502183085,-0.005858410386,0.003926575004,0.003352351314,0.028513182119,0.020356662124,0.003481612367,-0.007964581173,-0.025848491173,0.022675527725,0.014522488601,-0.002662254615,0.01017033324,0.005790638602],
+    ["2026-01-15",-0.006754693969,-0.005938534403,0.021125110882,-0.00915329994,0.00854149202,0.004504888224,0.002093789053,0.045267626732,-0.004323084859,-0.007655150482,-0.008251987935,-0.006478723916,0.013111176867,0.020924613008,0.003318546837,0.004656401672,-0.011822212775,-0.007022344133,-0.006146511993,-0.000226317737],
+    ["2026-01-16",-0.010433226007,0.006982852121,-0.004393486617,-0.008388847971,-0.000886241672,0.010325995942,0.007199689777,-0.014304676,0.001676634017,-0.005840406889,0.00586821998,0.000601547848,-0.000448170166,-0.000242270469,0.016060932756,-0.00415318521,-0.000691686395,0.004185903081,-0.004830532088,-0.005791772469],
+    ["2026-01-20",-0.035166865433,-0.011680127241,-0.044805710056,-0.024541103737,-0.026349836865,-0.031634110543,-0.016560709889,-0.019555795665,-0.007582713183,-0.014469545653,0.004378886401,-0.005790693591,-0.025707974112,0.005315335635,-0.040101989241,-0.00206008588,0.01694538344,-0.008305057362,0.037137944626,-0.013184596826],
+    ["2026-01-21",0.003843432278,-0.023169645066,0.029056546158,0.019619932836,0.014526862175,-0.002314719608,-0.000575966755,0.010166752507,-0.001658674905,-0.007873105833,0.023858479071,0.00861356778,0.025707974112,0.004288011494,0.019530166065,-0.000916989516,-0.006415070242,0.005460548021,0.014463871679,0.00758786456],
+    ["2026-01-22",0.002822586652,0.01570553743,0.00825722939,0.006556255785,0.055019893984,0.005250272677,0.007271328867,0.001719442228,0.003314603163,0.009977153211,0.00022447072,-0.000419820406,0.004683818187,0.005344179221,-0.076647260885,0.002199335289,0.026150982528,-0.012901217746,0.01829421978,0.004343059707],
+    ["2026-01-23",-0.001249041064,0.03230055523,0.015194523916,-0.007927655052,0.017039671336,-0.019656346848,-0.014015717729,-0.038189267569,-0.000551671464,-0.01535571982,0.00990270895,0.000359870403,-0.034182793174,0.002939037138,-0.003837667913,0.00752341951,0.008541274742,-0.00084902371,0.013651695099,0.002733212927],
+    ["2026-01-26",0.029280106194,0.009249920855,-0.00641468365,0.016122855694,0.020434610304,0.011089745256,0.005783706463,0.014027038033,0.007056904115,0.004980528838,-0.000963671071,0.004667606768,0.014732483323,-0.014863038085,0.004041057963,0.006113873576,-0.004405173587,-0.000764698987,0.014522878245,0.00476490611],
+    ["2026-01-27",0.011135437833,0.021665378654,0.010933720767,0.003863319578,0.000906879286,-0.002428026054,0.002879282892,-0.002299128428,-0.009881394633,-0.013266529667,0.014650514941,0.009211234244,0.004690855092,-0.015700418632,0.008134834097,0.013230782022,-0.007722714711,-0.005968142547,0.024235866661,-0.006244446478],
+    ["2026-01-28",-0.007110799743,0.002182503748,0.015788138687,0.0043547224,-0.006320472615,0.001530458677,-0.006924407213,0.00759704266,0.005274236124,0.001843040884,0.00546627143,0.005192066513,0.006816539616,-0.012218608283,-0.01691712994,0.014508559169,-0.006764029612,-0.003169047418,0.038040544427,-0.002280624342],
+    ["2026-01-29",0.007149453855,-0.105284406311,0.00515584477,0.006644181129,0.098983540527,0.018611043418,0.024217070087,0.00352706306,0.014633284194,0.041992827765,0.021073045322,0.007387413833,0.03356773565,-0.031750047084,0.021578814326,-0.0018901531,0.017225518718,0.00718014578,0.00270580774,0.000228151848],
+    ["2026-01-30",0.004635468828,-0.007432278543,-0.007194232038,-0.000739272545,-0.029985502058,-0.001731176572,0.002258128743,-0.005022635352,-0.030509029399,-0.009126938548,0.006314057889,0.032810495654,-0.011916174743,-0.001368189324,0.026188463277,-0.000176060986,0.012397905456,0.014627144259,-0.10841233745,-0.005607990509],
+    ["2026-02-02",0.039779351208,-0.016212997599,-0.029306192923,0.016694198891,-0.014182521844,0.007328651414,0.015481015115,0.011606469167,0.036638401557,0.030308664417,-0.021444651691,-0.016356743548,0.049777805304,-0.002999517782,0.006238594644,0.015284285108,0.009312634944,0.040466073526,-0.040873515764,-0.002861188216],
+    ["2026-02-03",-0.001964734421,-0.029142429862,-0.028803704477,-0.011647826243,-0.021043401374,0.021542144428,0.007743416977,-0.00778654288,-0.014816779933,-0.008408079601,0.037788555261,0.022780310375,0.017190870329,0.000557691949,0.003944182651,0.010132634696,0.013808585552,0.028996779547,0.061647351472,0.002423295658],
+    ["2026-02-04",0.025680341292,0.007220775546,-0.034697258735,-0.019829689756,-0.03338329362,0.007656802774,0.016935796731,-0.027740445837,0.003096215161,0.005071521593,0.02650156285,0.017758914742,-0.015874572317,0.011937908163,-0.005143328731,0.005860062295,0.009929890936,0.002268174102,-0.000704660194,-0.002538837295],
+    ["2026-02-05",-0.002099877583,-0.050811716533,-0.013350121157,-0.005389240196,0.00182206109,-0.022664834183,-0.007976912438,-0.025382439327,-0.00248840941,-0.002949222524,-0.010283773826,-0.011097206975,-0.019721490825,0.004229230296,-0.006409641738,0.014060235149,0.011031026567,-0.008315720505,-0.026992756198,0.010803429942],
+    ["2026-02-06",0.007977964235,0.01879750594,0.075773024794,-0.025654608118,-0.013141593309,0.038704661058,0.028529751396,0.042157632226,0.00741630326,-0.005724011624,0.020127592639,0.00905345571,0.068221134705,0.025335751953,0.046647734114,0.009209404487,0.003524337936,0.032855854768,0.030269515441,0.000685605198],
+    ["2026-02-09",-0.011729095442,0.030588817385,0.02466488144,0.004511947087,0.023546596335,-0.000930843637,-0.00212496824,0.015883932242,-0.018260963003,-0.024741358825,0.014387733126,0.009574698479,0.021685492181,0.006888975929,-0.013359900838,-0.005641179299,-0.011627214284,-0.016602875052,0.025085614325,-0.000228482842],
+    ["2026-02-10",-0.003428927892,-0.000798298474,-0.007924349995,-0.017857143451,-0.009644463185,-0.011930706642,-0.018247461025,0.005674734196,0.009983695175,0.00940769311,0.002509827245,-0.001863694612,0.000336736192,-0.008701102968,-0.001295344055,-0.001215842557,0.011061676617,-0.018145473252,-0.009963188662,0.011474162549],
+    ["2026-02-11",0.006628163926,-0.021770836525,0.00797706327,-0.024209298284,-0.003031085751,-0.023717530657,-0.028196653785,-0.00464731902,0.003255124971,-0.005436745625,0.025851962233,0.019344234839,0.043015313543,-0.026439890179,-0.008253136136,0.010475596737,0.005766648308,0.016205769516,0.011247091222,-0.005323106859],
+    ["2026-02-12",-0.051274123211,-0.006276257225,-0.016499473907,-0.006323050735,-0.028640502431,-0.026669824939,-0.025008293855,-0.04331332097,-0.015488136892,-0.018781299799,-0.030219763107,-0.018576507387,-0.021797107655,0.012994071069,-0.002681034018,0.01520394821,0.00753395614,0.037121724968,-0.035345652092,0.013198937168],
+    ["2026-02-13",-0.022995735496,-0.001294939359,-0.022340447057,-0.010671590323,-0.015571372842,-0.000297483991,0.000570959429,0.000652038519,-0.031651032877,-0.017403095807,-0.009920193155,0.007319811813,0.020764323385,0.014969907032,0.008021634104,-0.004508243418,-0.007096529778,0.001869027351,0.024574228914,0.005476422742],
+    ["2026-02-17",0.031176832271,-0.011175621475,0.011746347406,-0.012176490478,-0.000750634881,0.015024579557,0.003609211605,0.01197032656,0.01710957775,0.006863429386,-0.015341100023,-0.007779197811,-0.012268208469,0.004435270401,0.036331324803,-0.000493008726,-0.003253905361,-0.038369587619,-0.031666383601,0.001670572857],
+    ["2026-02-18",0.001779545204,0.006880605668,0.016141856246,0.004328209029,0.006128742801,0.005357854694,0.01168721151,0.019127317396,0.002500647046,0.011524923846,0.030251230873,0.018221144417,-0.016865584133,-0.021161527424,0.007614331838,0.00679888679,-0.01700370585,-0.017458521703,0.022240759759,-0.003790510803],
+    ["2026-02-19",-0.014364221486,-0.000577075085,-0.00042561569,-0.00158367794,0.0024224174,-0.002367092431,-0.011118559682,-0.018461565205,-0.004286452639,-0.014729557189,0.001922839152,0.004936882685,0.011319142094,-0.02208953209,0.015535021987,0.007806454345,0.010779347768,-0.013917245181,0.002789156311,0.001004699616],
+    ["2026-02-20",0.015233728009,-0.00309169183,0.010166399603,0.039271496748,0.016733076124,0.008855524776,0.005480506483,0.006079757296,0.006313885026,0.011751526398,-0.024745678572,-0.00461061392,-0.001039269012,-0.007214390868,0.025017508197,-0.018063353164,0.013903904746,-0.015170201301,0.019522690395,-0.002345871247],
+    ["2026-02-23",0.006029147063,-0.032649679072,0.009072568651,-0.01114197941,-0.028480231437,-0.043131936125,-0.038226165792,-0.03299185342,-0.046002554019,-0.059443839579,0.023353565351,0.00531404266,-0.004313456427,-0.006876132932,-0.012400958542,0.013720311882,0.026938282338,0.022669773576,0.026657023717,0.00368390245],
+    ["2026-02-24",0.02214405228,0.011713590189,0.006763900558,-0.001895860524,0.003211692929,-0.001243893632,-0.013007720155,0.01110017847,0.002281248603,0.003963607135,-0.009999356221,0.00232266092,0.015426356525,0.012720335959,0.019427216801,0.007090249617,0.000665819382,0.007443868248,-0.013955835494,0.001781349056],
+    ["2026-02-25",0.007650505092,0.029384099353,0.013954478729,0.00641225918,0.022259465703,0.019980786065,0.02507481004,0.020958725035,0.018607100393,0.022613874856,-0.001340743629,-0.006061194306,-0.002110981726,-0.01306756613,-0.00798803396,-0.004517260041,-0.011501130368,-0.007920857698,-0.002510411169,0.000111311385],
+    ["2026-02-26",-0.004678705679,0.00279186234,-0.056106131261,-0.017798767234,0.005066080011,0.009287478054,0.011732028322,0.008236131229,0.011783704333,0.010506330882,-0.003494809501,-0.000325755046,-0.018006000216,-0.004132493601,-0.005996674462,-0.006958083243,0.002200963732,-0.010632952675,0.008539325114,0.003996005284],
+    ["2026-02-27",-0.032657866664,-0.022607517865,-0.042538437778,0.014148874821,-0.013530874357,-0.019227967941,-0.04837905082,-0.077676423707,0.010803477254,0.004728748754,0.026310407098,0.014019364164,-0.01350496488,-0.008228719223,0.004157650861,0.020167397407,0.020849761446,0.027976663043,0.013045947108,0.006074335434],
+    ["2026-03-02",0.002041883427,0.014685061268,0.029417882047,-0.016950658973,0.008265852128,-0.00916597404,-0.000401512652,0.007723903217,0.001154949698,0.007301010592,0.011215565794,0.015092343122,0.012694480813,0.009666166164,0.010116245574,0.000523114261,-0.022316436868,-0.006665371993,0.012837146761,-0.010092742567],
+    ["2026-03-03",-0.003670834085,0.013408728533,-0.013405929088,-0.009637951566,0.002323141883,0.009032842738,0.00320713093,0.001020737711,0.0009979715,0.006352186478,-0.015618614626,-0.004387265485,-0.04088730599,-0.024766657717,-0.034126816308,-0.007308606776,-0.023451851092,0.006352743245,-0.045637963332,-0.002010829747],
+    ["2026-03-04",-0.004674613388,0.00313921585,0.016470019154,-0.001483212083,0.019126404126,-0.002901628532,0.006582159351,0.005399367397,-0.00112266827,-0.002673775207,-0.013326884184,-0.014621424393,0.013465031223,0.01413311296,0.016826388085,-0.005893690227,-0.008930288879,-0.00078214992,0.007787713328,-0.003135898813],
+    ["2026-03-05",-0.008530748478,0.013433469944,0.001637652728,-0.007450357626,-0.010780689556,-0.019699191072,-0.009789290281,-0.037344841441,-0.002093049283,0.003321989673,0.006254435268,0.020589574458,-0.036010801359,-0.023367109239,-0.038457108256,-0.023385898281,-0.027604322542,-0.035843296489,-0.012090565447,-0.004046259829],
+    ["2026-03-06",-0.010932148613,-0.004196951795,-0.030570364626,-0.007874547284,-0.024069885557,-0.013961781214,-0.018132386467,-0.016947934839,-0.007658888849,-0.004431619892,0.002980598036,0.000210700354,-0.036313216129,0.039946185664,-0.01193664162,0.003208059527,-0.00234052417,0.00396592045,0.015708476698,-0.003723575984],
+    ["2026-03-09",0.009355712966,0.00109968946,0.02679987161,0.026627506682,0.003915648156,0.001518888863,-0.015330634451,0.012834024031,-0.004389486314,-0.008884329091,-0.005105297301,-0.002635917246,0.034527005408,-0.026793388092,-0.00220311151,0.009068690294,0.010296250035,0.004352326561,-0.002071817953,0.008666785599],
+    ["2026-03-10",0.003648803194,-0.008955187269,0.011540057428,0.002217287414,0.010265475813,-0.004113062962,0.013684639882,0.002136983607,-0.004885887189,-0.005811562432,-0.015474059286,-0.016767774273,0.016686936499,-0.032706888527,0.014157091837,0.004606276661,0.005076612279,0.00625357567,0.01121653751,-0.010703694292],
+    ["2026-03-11",-7.6599611e-05,-0.002171118624,0.00685019051,0.005391949732,0.001207081328,-0.004199729075,-0.00082409382,-0.012126354856,-0.017549500754,-0.021046581456,0.023023213685,0.02909641003,-0.012764496157,-0.016950289574,-0.004204569942,-0.002958818525,-0.017392707005,-0.013113068525,-0.003395863569,-0.01299743321],
+    ["2026-03-12",-0.019552643324,-0.007487040068,-0.015657054996,-0.016823777459,-0.025801060175,-0.016234134924,-0.029066292966,-0.04499040287,-0.007994163235,-0.013362699003,0.01278245285,0.026650453241,-0.009799297724,-0.044604689341,-0.058416528066,-0.003917241916,-0.018564285269,0.014790053671,-0.019849632547,-0.001952921447],
+    ["2026-03-13",-0.022298733848,-0.015826529974,-0.015906018046,-0.004192520874,-0.039097868213,0.001942264278,-0.008737424435,-0.006765587281,0.002086041222,0.00136635001,0.016728895862,-0.000761798073,-0.009608113236,0.024745046288,-0.023121527,-0.002150700172,0.000996187267,0.009450037046,-0.01302137257,-0.004956453993],
+    ["2026-03-16",0.010737037906,0.011062459989,0.016342753361,0.010792430747,0.022997279617,0.009550608952,0.007251031106,0.015929552683,0.009623261811,0.020885281333,0.007084819394,0.000101532351,0.008308576783,0.016912732242,0.014279085997,0.006890750077,0.009710494987,-0.004197763997,-0.000890083676,0.007712189324],
+    ["2026-03-17",0.00556152844,-0.001351132953,-0.00706556528,0.017389497923,-0.007663474637,0.002547933982,0.004663961876,0.015320384572,-0.005334819546,-0.003782981045,0.009998801289,0.005724406192,0.003167301689,-0.012491589723,-0.006302710105,-0.021110333548,-0.004216145792,-0.007249020574,-0.002522571056,0.002748162118],
+    ["2026-03-18",-0.017018447819,-0.01926248357,-0.008445439866,-0.010442910387,-0.011273243615,0.002958345283,-0.009563322434,-0.001934794046,-0.031081787422,-0.036404212448,-0.007711789141,0.003227563865,-0.012009078554,-0.02317707298,-0.003747662354,-0.003491849718,-0.031995754008,-0.025096369637,-0.032148428698,-0.005618771559],
+    ["2026-03-19",-0.003928635967,-0.00709524808,-0.010251993917,-0.001821637611,-0.014692896548,0.000798950768,0.0038362616,0.004978469839,0.002304911094,0.005451205054,0.003610480474,0.014148465324,-0.007191119978,-0.023627657289,-0.031559995128,0.001347688953,-0.012828261794,-0.007323094661,-0.042088486471,0.006075975234],
+    ["2026-03-20",-0.00390384895,-0.018550545888,-0.03336859616,-0.020160848541,-0.021727649024,-0.004908228282,0.00318583061,0.004965999174,0.006352667602,0.010491696027,0.009501978468,0.001438502565,-0.011347026975,-0.030585264417,-0.016667093051,-0.009429845951,-0.003873700807,-0.015192359839,-0.031034054727,-0.019155699345],
+    ["2026-03-23",0.014014831542,0.002954809761,0.016880422505,0.003515504882,0.017366808617,0.011622445721,0.007604561,0.021571812965,0.009306022275,0.008146874325,0.009102326683,0.017103832782,0.030119797539,0.016720886381,0.016427062315,0.000212409873,-0.002011950144,0.014182343681,-0.022853374486,0.006503338002],
+    ["2026-03-24",0.000596179942,-0.027153932847,-0.002508260392,-0.039228716714,-0.018614051549,0.008552234777,0.012962723673,0.005338969159,-0.002236117433,-0.002902063745,0.026034332021,0.007669893127,0.021053704567,-0.010080400856,-0.003126180343,-0.000637365021,-0.005780978689,0.010956971984,0.000222716351,-0.004408438622],
+    ["2026-03-25",0.003886937582,-0.004571186421,0.019668304029,0.001685628986,0.003317014856,0.010275408847,0.012591783843,0.00729644907,0.003778820083,0.007647166182,-0.012901851859,-0.00796239962,0.003357397456,0.016110251473,0.020198508118,0.01961343206,0.005294691122,0.008241182423,0.029645532839,0.00960376401],
+    ["2026-03-26",0.001068241027,-0.013758493125,-0.042530338492,-0.035012725374,-0.082941010438,-0.012809349772,-0.010516545416,-0.023071358698,0.002031207141,-0.004005926377,0.013204094453,0.012786558783,-0.022289934368,-0.026653353202,-0.038918683944,-0.002879878124,-0.010477212472,-0.007176630019,-0.038318848266,-0.008441662011],
+    ["2026-03-27",-0.016305274494,-0.025460134942,-0.021963338889,-0.023701683652,-0.040666743876,-0.030707411049,-0.026679466838,-0.024300961391,-0.033311514342,-0.033526345081,0.033057053431,0.016040748064,-0.011139794393,-0.01995491432,-0.008555598321,0.005044815515,0.002034216226,0.005794277478,0.034492091654,-0.005473218939],
+    ["2026-03-30",-0.008760122931,0.006119690043,-0.014127557952,-0.00306658903,0.020074099567,0.003282654816,0.005520105932,0.005849123491,0.013511587479,0.019954848702,0.002803206279,-0.002085880925,-0.041052741013,-0.006899653531,-0.034388162224,0.00844835489,0.013986172176,0.00495150754,-0.000289469506,0.013223861473],
+    ["2026-03-31",0.028617901349,0.030751453574,0.054376197005,0.050129880318,0.064523353729,0.035959790117,0.031675906321,0.046440666557,0.008973335178,0.011392345713,-0.010611871017,-0.018247257698,0.059659102099,0.050598016171,0.037776874358,0.008009442693,-0.001936634534,0.006295945849,0.03719349265,-0.001037788611],
+    ["2026-04-01",0.007223990762,-0.002163569508,0.007711034484,0.033612939197,0.012333287452,0.004138880439,0.010610187039,0.016669028835,-0.012417903007,-0.016160789042,-0.053759542652,-0.046952784768,0.030389093422,0.040807967652,0.03091584823,-0.001310016163,-0.00242610638,0.003694452628,0.017348463902,-0.000984870686],
+    ["2026-04-02",0.001133798328,0.01101206533,0.009288260765,-0.00546234583,-0.008268981663,-0.00264424369,0.002230172056,0.00328447437,0.007642105753,0.003634213311,-0.000559901215,0.007871225184,-0.018100204826,0.00433169026,-0.040155963055,-0.004433913917,-0.006754618036,0.00838231608,-0.019395701723,0.006125494339],
+    ["2026-04-06",0.011422385459,-0.00155431458,0.001408277172,0.014166950237,-0.002509792669,0.007985884845,0.013676775769,0.003481592991,0.008375776123,0.016202377114,0.016540537208,-0.000552889499,0.005589401019,0.019405164175,0.02642957914,-0.008553542623,-0.002448509767,0.007918330887,-0.004107092256,-0.001614410273],
+    ["2026-04-07",-0.020923494076,-0.001583452143,0.002586176317,0.018069708079,0.003536211418,0.006578388868,0.004384994668,-0.002196210699,-0.002574786142,-0.006441408121,0.003299962736,0.013386683638,0.004426959919,-0.010892852366,-0.000311804198,-0.010680533022,-0.0103497373,-0.034502807907,0.009680581274,-0.000115472992],
+    ["2026-04-08",0.021078077711,0.005464677151,0.022101008162,0.03809198957,0.062961353696,0.034924263424,0.031326029211,0.047016928802,0.020965355364,0.017585355368,-0.048052305914,-0.043867802472,0.063041407955,0.036469693793,0.065252877814,0.012049092948,0.025158600071,0.038202892114,0.006279313363,0.003226590387],
+    ["2026-04-09",0.006122606956,-0.003371711667,0.010000408446,0.003680246902,0.025742665853,0.007633823025,0.015871823611,-0.002243806754,-0.002171008831,-0.005307854635,-0.007582094724,-0.013202956935,0.019876909084,0.010323000837,0.015972471113,4.1428665e-05,0.012073268141,0.014587439841,0.007748433781,-0.002534314116],
+    ["2026-04-10",-3.8407787e-05,-0.005914455312,0.025340875865,-0.003932467909,0.0023365599,-0.001483274591,-0.003230327256,0.004504577378,-0.012829735883,-0.009798197833,-0.016453041527,-0.009553799059,0.004550767649,-0.011103829785,-0.015031487175,-0.011880819939,-0.01028046008,-0.018445326114,-0.001782773309,-0.002425157218],
+    ["2026-04-13",-0.004926055112,0.035754024242,0.003598389942,0.012747849058,0.007387076977,0.012220483263,0.015299134394,-0.018915403343,0.016391534524,0.019698005274,0.000852135484,0.016985602325,0.001352405896,0.020511415429,0.011447104405,-0.002098998236,-0.010944253776,-0.017506567167,-0.004057403476,0.003001627987],
+    ["2026-04-14",-0.001428562897,0.022483803595,0.037327430396,0.035465805003,0.043120843359,-0.008194735819,0.0,0.020929191127,0.006379303343,0.008965129093,-0.022526452162,-0.025133332936,0.003177823368,0.007310946737,0.019368774285,0.008952898277,0.005556374174,0.003845804405,0.022103259292,0.005288607959],
+    ["2026-04-15",0.028940020296,0.045038820156,0.011938083176,0.012566733339,0.013627743586,-0.016822295785,0.018018488732,-0.011210011851,0.01447545877,0.013164269692,-0.001542326689,-0.011346287757,-0.030786977583,0.000714712581,-0.012881401474,-0.005973710828,-0.006950305107,-0.002321773648,-0.01045688473,-0.00436681897],
+    ["2026-04-16",-0.01143764897,0.021745268002,-0.00261819774,-0.003268345987,0.007846011044,0.013054714769,-0.015023945181,0.000566852626,-0.002567293848,-0.002734810937,0.019735506365,0.017370282654,0.003227772994,-0.022809813567,-0.051103830583,-0.017455734209,-0.001884807066,0.000480771336,-0.000863117896,-0.006354379005],
+    ["2026-04-17",0.025599641964,0.006002089793,0.016649045568,0.016704026369,0.017108692747,0.001096340255,0.007447503367,0.028425529282,0.006074795384,0.005308541573,-0.037133221109,-0.022358077842,0.028062810133,0.020350722229,0.019389105251,-0.001536026078,0.026342677815,0.02124375553,0.01320547455,0.009114658744],
+    ["2026-04-20",0.010381354838,-0.011226812779,0.001882408864,-0.0125461147,-0.025952897625,0.021362880492,0.000741658803,0.016908997613,-0.009763061639,-0.008960032194,0.008431934615,-0.004030122711,0.006609960631,0.007581523729,-0.00174418763,-0.015015178268,-0.01674590815,0.003288634614,-0.008648499629,-0.000229664969],
+    ["2026-04-21",-0.025519570171,0.014461897857,-0.010847369949,-0.01532040147,-0.003090062052,-0.012667052316,-0.008749965465,-0.01626126189,-0.012823147857,-0.010311356456,0.004594043906,0.014787875324,0.002564308724,-0.02665382932,-0.057170070827,-0.019832150603,-0.015132258194,0.013047738243,-0.028728747572,-0.005529382439],
+    ["2026-04-22",0.025959157996,0.020442216771,0.013022643204,0.020935564971,0.008752846873,6.3877792e-05,-0.006754213258,0.008907425597,0.004346222194,-0.002329900977,0.007654693973,0.001826425362,0.010464132179,0.05382701905,-0.037089938759,-0.000265321559,0.003716975809,0.002927822758,0.013158850718,0.001961819584],
+    ["2026-04-23",0.000951106528,-0.040468809526,-0.014224179208,-0.00126806346,-0.023346599832,-0.004257921475,-0.012311899938,-0.00379396949,-0.007772197688,-0.015367587052,0.006865922539,0.006846420997,0.032080904323,0.012332817133,0.021660982535,0.01992398287,0.01982328923,0.015648618673,-0.009742663076,-0.002192901769],
+    ["2026-04-24",-0.008705454527,0.021110465529,0.042319581494,0.016128113151,0.023806004349,-0.011000686676,-0.008036828276,-0.00472497609,0.001746943331,0.003556711917,-0.010820204328,-0.012821685411,-0.005342117247,-0.007329771853,0.007972647068,-0.013751096765,0.024311136649,-0.016110299716,0.00511401555,0.001847073609],
+    ["2026-04-27",-0.012809442003,0.000471002252,0.039263203917,0.017100359589,0.005304121573,0.010808124365,0.011081518318,0.01169086807,0.00074292794,0.004472547328,-0.004846841064,-0.002324547113,-0.002410270169,-0.004786867282,-0.000140654735,-0.009539962475,0.001483582799,-0.018096994788,-0.007785532513,-0.004971602759],
+    ["2026-04-28",0.011517457048,0.010373906396,-0.016008553153,-0.001599695956,-0.010785599866,-0.000577711679,0.000569857943,-0.012079348087,-0.001130973156,0.002347041319,0.015866415232,0.01918927657,-0.013263385525,-0.002640411041,0.016174504576,0.010813827095,0.005175223182,0.0,-0.018737366255,0.001042655358],
+    ["2026-04-29",-0.001996770761,-0.011221740052,-0.018560242408,0.000457379541,-0.003312285594,-0.007088895731,0.004169016535,-0.022870293912,0.079400850568,0.034103139018,0.026932081337,0.020285553417,-0.009607409757,-0.029067853916,-0.019659546354,-0.001933425617,-0.018334112269,0.003286438756,-0.010723068865,-0.007787574034],
+    ["2026-04-30",0.004358216741,-0.040089984368,-0.047364678038,0.094961902142,-0.089378278061,0.012787807669,0.010908456953,0.019865449384,-0.015104760469,-0.043405094848,-0.00220057699,0.005654442714,0.094249093203,0.02171598854,0.02218040303,0.010936222005,0.004292265658,0.030162990333,0.014862294437,-0.000934040467],
+    ["2026-05-01",0.03188004934,0.01620039893,-0.005627801389,0.002310346978,-0.005177467454,-0.002429287941,-0.004123620365,-6.4956241e-05,-0.005502669775,-0.014944561813,-0.01029065351,-0.013960687997,-0.000494474913,-0.007230345836,-0.011865958508,-0.011640288132,0.001155104241,-0.002504328464,-0.00113365226,0.003569159856],
+    ["2026-05-04",-0.011886135498,-0.001980554735,0.000151037148,-0.006346510392,0.002723205256,-0.015545800671,-0.01991912811,-0.022376690104,-0.003603667295,0.018556844572,0.006135035293,0.008618180252,-0.016878092024,-0.027103387328,-0.02112849023,-0.013248164807,-0.026422367006,-0.009697348929,-0.020218142966,-0.007621600485],
+    ["2026-05-05",0.026204435116,-0.005430232953,-0.010025881252,0.01342545998,-0.008968545457,0.005672221139,0.017662626941,0.017144885034,-0.01485672927,-0.015292495957,0.007713039674,0.001870626121,0.033509373701,0.013821804031,0.021721642832,0.006003379698,0.01026641335,0.003523255765,0.008547670574,0.005516730986],
+    ["2026-05-06",0.011649869408,0.006251849542,0.056058043915,0.024439580081,0.013006828567,0.017620180798,0.0089955419,0.019890329092,-0.01008075921,-0.010495783101,-0.040786959302,-0.039602890217,0.024396180708,0.024433818042,0.064662739644,-0.004131755127,0.020492542919,-0.005443218767,0.029888127797,0.007579919198],
+    ["2026-05-07",-0.00024350627,0.01631709594,0.017504588949,-0.000125671758,0.006391899377,-0.027788052295,-0.015985265868,-0.012322886498,0.007749110304,0.018231219211,-0.014292339761,-0.014470171228,-0.034283661958,0.004772684016,-0.010518450381,-0.009438138327,-0.01251891831,0.00092201405,0.001669297508,-0.005008033731],
+    ["2026-05-08",0.020249957279,-0.013518772455,0.017342814748,0.007035670309,-0.011708767212,-0.013708928479,-0.02767811643,0.011394331262,-0.00778030582,-0.010959374084,-0.013807519758,-0.004833561057,0.001963026907,0.027030411618,-0.018273795532,-0.005362394407,0.002461799588,0.003671487055,0.004829858328,0.005008033731],
+    ["2026-05-11",-0.001263431431,-0.005943615512,0.019511022435,-0.030809067474,-0.017824440858,-0.00697570307,-0.01492275411,0.008908586047,0.015778658876,0.004691470374,0.034735832532,0.017032900911,0.032169592753,0.003574687199,0.012108729244,0.000496882627,-0.021120346302,-0.022014661196,0.002026681102,-0.006059331975],
+    ["2026-05-12",0.007217235778,-0.011920712547,0.006087886202,-0.003324760551,0.006889296687,0.016135838443,0.004539631411,0.001100157686,0.009944586058,0.004009591602,0.00632689567,0.006528267458,-0.015933534891,-0.005641218932,-0.011099570768,0.012699595293,0.003829216633,0.021401276547,-0.003965060284,-0.006684379327],
+    ["2026-05-13",0.013711570344,-0.00629780687,0.022615770328,0.038664476971,0.022352051265,-0.015302726616,-0.018684603423,0.010014086363,-0.018895808751,-0.018517387629,0.006221112589,0.00026898335,-0.010846412517,0.015624382088,-0.009254487605,0.027097608213,-0.011672360947,0.008555429159,-0.005628711331,-0.002237785463],
+    ["2026-05-14",-0.002210776527,0.01036047427,0.042947022267,-0.003857177245,0.002914775052,-0.001133021282,0.0002004942,0.014072391878,0.006875926306,-0.001427754696,0.007951375633,0.003434916861,0.019665692407,-0.048497185711,-0.010814528994,0.001647838239,0.003298976991,0.007502060904,-0.007671648258,0.001413944893],
+    ["2026-05-15",0.006751001957,0.030049808208,-0.045207902777,-0.010754038325,-0.006814570818,-0.007026820042,-0.001606009525,-0.021373225792,0.009965048823,0.008657413089,0.039854071789,0.023615214935,-0.035291976851,-0.0387862759,-0.034938210911,-0.017879823835,-0.00802043915,-0.007654129835,-0.023494231398,-0.014948624241],
+    ["2026-05-18",-0.00799255847,0.003832312588,-0.013403785202,0.000403212229,-0.004928763869,0.009757194364,0.018316184804,-0.002227126433,0.02093074695,0.02318129037,0.016143127284,0.025929816577,-0.027805812815,0.000544072176,0.015717754282,0.009700890966,0.005775419874,0.014275680515,0.002728150185,-0.001196074541],
+    ["2026-05-19",0.00378682055,-0.014555148213,-0.007721418441,-0.023656522949,-0.014170486424,-0.016867496135,0.000197284582,-0.018794247068,-0.008241046249,-0.012113668922,0.012753985659,0.014862778011,-0.004408141492,-0.025711926349,-0.002485687372,0.004706691742,-0.00768441352,0.006428927037,-0.01670057428,-0.006483320166],
+    ["2026-05-20",0.010911368168,0.008682427152,0.012880773702,0.003219346226,0.004057505976,0.021015445464,0.01039942126,0.05588469709,0.002542883588,-0.003327544617,-0.039336343097,-0.030472283982,0.014324596807,0.032893350346,0.05087801294,-0.002960873519,0.008035594691,-0.025279566034,0.014235959903,0.010663197488],
+    ["2026-05-21",0.009024414657,-0.002526098396,-0.017879407186,-0.003219346226,0.003827024504,0.003371985796,0.005062319774,0.006141229874,0.001118107523,0.003167380084,-0.006354943788,-0.001673914747,-0.007604233141,-0.011724614753,0.00528299267,0.010454458499,0.006716994754,-0.07545512438,-0.000982762744,0.003687571225],
+    ["2026-05-22",0.012479684007,-0.001241513577,-0.019226072293,-0.012171968218,0.004730365248,0.011093377381,0.006002445097,0.008625165563,-0.006787825733,-0.002163937378,-0.00238546159,0.002196403529,0.015969718044,-0.002690179364,0.003572541029,0.011200187795,0.007226322035,-0.008857301763,-0.007631102906,0.005447081611],
+    ["2026-05-26",-0.001588013809,-0.006086828526,-0.002185033866,0.015314080252,0.003402756231,0.00117429357,0.007692414325,-0.002219708255,-0.007324312952,-0.011154371481,-0.033541087378,-0.035735094777,0.032053028185,-0.000548092709,0.037747562412,-0.012176843462,-0.010299277447,-0.014235696997,0.000434859455,0.00494748214],
+    ["2026-05-27",0.008139885674,-0.008109077404,-0.010574216747,-0.000128632134,0.036746510786,-0.024620898244,-0.021298019497,0.001958788965,0.003455195406,0.004109097147,-0.012831520378,-0.012585002009,0.001517717145,0.024369478486,0.008611751918,0.004810739031,0.031195466015,-0.000253062024,-0.013398563536,0.002347690982],
+    ["2026-05-28",0.005326012747,0.034112346223,0.007731106159,0.003337894878,4.725467e-05,-0.008556880166,-0.006478829432,0.011871470536,-0.00815250402,-0.002609244813,-0.006375761291,0.003447964269,-0.024767566322,0.01977638263,0.011316219949,-0.00212083456,-0.010770414875,0.00303239717,0.010423100202,0.005144798935],
+    ["2026-05-29",-0.001441020181,0.053020154548,-0.014622125973,-0.025414485065,-0.004385512321,0.008657139058,0.016216035113,0.016903727211,0.004329554274,0.000465736729,-0.011635399324,-0.003118988983,-0.013382418694,0.010305986267,0.009122292702,-0.023985573189,-0.016236916122,-0.026850127818,0.010483427987,0.000233317854],
+    ["2026-06-01",-0.018597844168,0.022575455624,0.06073047604,-0.010492823692,-0.051983376389,-0.009162894661,-0.00174579365,0.026595494523,-0.011060973837,0.0025676655,0.027968309361,0.018301275884,-0.012072059639,-0.030082368897,0.002591238236,-0.008109824812,-0.023112628037,-0.009984901514,-0.01414829684,0.000538309189],
+    ["2026-06-02",0.028609743642,-0.042608632669,-0.006887683587,-0.039342948851,-0.004740765042,0.014660380334,0.018656312025,0.015143465624,-0.017029160665,-0.036121680029,0.001204144362,0.009213168882,0.050090210449,-0.02986650091,-0.021423229142,-0.002777760385,0.003842031541,-0.013529166503,0.001676370755,0.002103737047],
+    ["2026-06-03",-0.015796737274,-0.032167634832,-0.036889682456,-0.007935281617,0.041542421533,-0.000365512498,-0.001525610939,-0.022379369369,-0.015626476262,-0.012915966787,0.01966368095,0.011451171615,0.017832795159,-0.033252317098,-0.009741291128,0.001569134615,-0.004483807702,0.033314682398,-0.009953528185,-0.003977640762],
+    ["2026-06-04",0.00312158612,0.001660076678,0.019208270674,0.036110049957,0.007340932356,0.032827404079,0.033220630753,0.048368384492,0.024598905732,0.02142100012,-0.003217763982,-0.007194643622,0.015321814771,0.03196532123,0.040516790823,0.021843435946,0.004199706222,0.007245474368,0.008301422194,0.002224818872],
+    ["2026-06-05",-0.012577662072,-0.02694542819,-0.064020354728,-0.009882414869,-0.056660899454,0.004749183006,-0.001113942512,-0.050618609269,0.01053226222,0.01916097143,-0.014041763254,-0.005536994302,-0.039251337064,-0.009102108457,0.001067630725,0.019959972931,0.04010002468,0.009635763546,-0.037229842768,-0.005159504136],
+    ["2026-06-08",-0.019051903575,-0.011902546748,0.017112603807,-0.0136685306,-0.012916049064,-0.004041886941,-0.003722343604,0.006066195993,-0.012126302768,-0.011077646106,0.012132724677,0.010251012205,0.012484172004,0.002179110332,-0.018337847822,-0.002624094021,-0.009875211668,0.007959553864,0.00259605899,-0.00518617078],
+    ["2026-06-09",-0.03712701715,-0.020438647266,-0.002159137049,0.002611467254,-0.001367572427,0.005097718918,0.014623083891,-0.012508593906,0.016689819439,0.019513045054,-0.018892341811,-0.0131916684,-0.001027066729,-0.006551628509,0.025749326426,0.020633329615,0.024305854414,-0.007959553864,-0.016471383962,0.00589135057],
+    ["2026-06-10",0.003538695108,-0.015110713629,-0.038035992402,-0.021870322144,-0.023556554608,-0.011449973518,0.00220267243,-0.03021922299,-0.006450556314,-0.012516415374,0.011417890399,0.016146503726,-0.066138939397,-0.026022079755,-0.036143573408,0.006267288023,0.002552778523,0.01428179261,-0.042339376208,-0.002823616072],
+    ["2026-06-11",0.01379422398,-0.017824558491,0.02196044989,0.003892636628,-0.004476051281,0.013973200652,0.01130365792,0.03373045572,-0.012180644509,-0.00526858332,-0.027052222872,-0.021192335834,0.047300663902,0.058675094838,0.043139998358,-0.00067120825,-0.00477487928,-0.000746589738,0.03086069807,0.012876352583],
+    ["2026-06-12",-0.015338657589,0.001024195681,0.001560816085,0.005324453202,-0.002554135659,0.022801068538,0.015470754975,0.025840326516,0.010414225389,0.007107127002,0.002792775806,0.007505807517,0.014312868066,-0.011709318611,0.007604062926,0.010601129516,0.008525003169,0.004471326669,0.000569317139,-0.00244552338],
+    ["2026-06-15",0.018007479124,0.022822052073,0.034770245937,0.026530038797,0.046605828516,-0.004124326483,-0.002681275159,0.012548572082,0.004425724353,0.001346086998,-0.042308231056,-0.037107754853,0.025330701835,0.044203597582,0.020545163848,-0.021867286028,0.005665338417,-0.001819236537,0.025566728083,-0.000582994404],
+    ["2026-06-16",0.009468555361,-0.014945008138,-0.024009137186,0.010503722975,0.01127614382,0.03609701793,0.017212813974,0.013383735474,0.028314951626,0.021553882984,0.006648237316,-0.001608846088,0.012270135011,-0.006397320246,0.027293146107,-0.002038938074,0.013401764917,0.001736589878,0.002719831186,0.005467984882],
+    ["2026-06-17",-0.011055504344,-0.038620706773,-0.013396368142,-0.025671644063,-0.055897848335,0.006981659406,-0.005468891644,0.007735861698,-0.008259162563,-0.016775689638,-0.007926256571,-0.014146490241,0.011002552906,-0.008209794381,0.014955904112,-0.004175664497,-0.012737383908,-0.024252736715,-0.022971384282,0.001622891365],
+    ["2026-06-18",0.006936552279,0.00129232738,0.029086729365,0.011587588868,0.016841638834,-0.025021037366,-0.005854687188,-0.002350009545,-0.009549755717,-0.006512058179,-0.021038463596,-0.022494609735,0.030799597211,-0.01298112852,0.001707143284,-0.025120798322,-0.001196244971,-0.008074498032,-0.003815842778,0.004853289829],
+    ["2026-06-22",-0.003361141525,-0.032303205813,-0.009729724139,-0.051145959565,-0.023435182867,0.019065598274,0.02060472347,0.008906284571,-0.001957576426,-0.011705964379,0.00477789052,0.008202127321,0.036316994315,-0.008522199597,-0.007071190081,0.012617691492,-0.018117652206,0.0,-0.006556887617,-0.007637275116],
+    ["2026-06-23",-0.009166318976,0.017807569923,-0.042140841777,-0.010204051944,-0.002930569712,0.007992662183,0.009368616796,-0.010841542026,0.005739772552,0.008188041762,0.009058237346,0.0052415608,-0.03792097683,-0.018833097825,0.003794354811,0.033125881461,0.021304498465,0.018935472412,-0.019084169062,0.001277011845],
+    ["2026-06-24",-0.004154026981,-0.022938540881,-0.005212502071,-0.002429744604,-0.008090269873,-0.002067157535,-0.003113152248,-0.016146889819,0.011351497475,0.012906262119,-0.020461273643,-0.026078700205,0.010320067215,0.016203179611,0.026055290637,0.007998627425,0.007791322054,-0.003523213226,-0.030678886223,0.013596228187],
+    ["2026-06-25",-0.063129180814,-0.035170500115,-0.016517532953,-0.004586437585,-0.026897511347,0.004995682055,0.00793654172,-0.011036696407,-0.005160417135,-0.011166229636,0.004736769726,0.004597281974,0.061009525488,-0.009717917144,0.014866467513,0.01597147578,-0.02355868814,-0.027431664718,0.009627690032,-0.000343363851],
+    ["2026-06-26",0.030882926786,0.055511677419,-0.01653530727,-0.01855868209,0.013502887809,-0.018278982277,-0.005341542488,-0.043639004628,0.017128436572,0.02044724736,-0.007369987012,-0.00687456768,-0.057977327051,-0.003996583526,-0.006375221422,0.039160980294,0.003495696877,-0.000777552271,0.011223558983,0.000114556792],
+    ["2026-06-29",-0.007214585975,-0.011867265465,0.01259370647,0.047068154832,0.022196084104,0.001032828685,0.0,0.000588317928,0.015991218198,0.021058484652,-0.003521550008,-0.015256598899,0.035184260705,-0.011853625592,0.01268344373,0.015005027623,-0.003832336157,-0.009466444139,-0.013608268012,0.001029709147],
+    ["2026-06-30",0.026686865053,0.012001219554,0.025921544114,0.010463965603,0.001225692337,-0.00627373895,-0.01567164075,-0.00870266059,0.004206035803,0.007740096169,0.004839081899,-0.016216830384,0.030229897869,0.008256836798,5.3552825e-05,-0.01771822225,-0.012267607559,-0.011761743018,-0.000542720627,-0.011848258606],
+    ["2026-07-01",0.017199880328,0.029739470263,-0.012623661489,0.010687822231,0.084423519792,0.020381865747,0.023930436762,0.008114342661,0.023021315387,0.017065473169,-0.003223489146,-0.000422351365,-0.071508056002,0.009700113275,0.003232336782,3.9379554e-05,0.005372793729,-0.039990934396,0.006008302975,-0.006782350323],
+    ["2026-07-02",0.04727165814,0.016030960241,-0.014016138213,-0.00360550343,-0.050202348078,0.001196578259,0.006319950701,0.001362351963,0.030989211862,0.031928679874,0.005926071914,0.020962865673,-0.028524464778,0.035548729466,0.00685753543,0.035050682747,0.026638012208,0.027374133431,0.020114734431,-0.000116863064],
+    ["2026-07-06",0.01297328109,-0.009649756507,0.003688703562,0.018035330775,0.02939711529,0.014164723491,0.019725862551,0.033033114215,-0.013567495556,-0.011729943312,-0.004752701737,-0.00652237691,0.006609845632,0.034925302316,0.004313737397,-0.014204921083,-0.013966763255,-0.010697200828,0.010522812876,-0.000702009708],
+    ["2026-07-07",-0.006417289779,0.005415309227,0.007032188158,0.001554233613,0.025152160341,0.004431714712,-0.000668032616,-0.01173372313,-0.014236587859,-0.002779949225,0.03775669743,0.034553680322,-0.031206013217,-0.012269042823,-0.031384129221,0.030045752071,0.022777842089,0.00801124046,-0.012216825225,-0.010588157423],
+    ["2026-07-08",0.008749384396,-0.01424566126,0.035859708619,-0.014020318562,-0.020448764488,-0.025679197595,-0.026406424164,-0.012872694526,-0.013348239429,-0.022369375089,-0.003960193891,0.011200801145,0.008431341278,-0.029478935863,-0.030292368629,-0.014473310328,-0.028891238408,0.013889045488,-0.008085737107,-0.002249736049],
+    ["2026-07-09",0.008989734258,0.002657270742,-0.00658640253,-0.008407235472,0.045950007542,0.014562866612,0.016163709635,0.025250535046,0.001926091332,0.008079157129,-0.026348390877,-0.010970898395,-0.010273180793,-0.008213215602,0.00841881207,-0.016459684038,-0.010499670852,-0.007900235314,0.009911938091,0.001539752793],
+    ["2026-07-10",-0.002850137304,0.001923499605,0.03954694687,-0.004776139175,0.058031749931,0.002976519244,0.007063563421,-0.000748391168,0.002208839724,0.006743201668,0.010277233975,0.013411464031,0.014829885978,-0.003727083199,0.000640375278,-0.008215741064,0.001292970133,0.014948778687,-0.003098515188,-0.000236681363],
+    ["2026-07-13",0.006291057111,0.015178907932,-0.035855184797,-0.013160843077,-0.018825021863,-0.005782490056,-0.002853052092,-0.008824080177,0.024848548907,0.020593734767,0.039738402208,0.032350859506,-0.022231619591,-0.03093055623,-0.01641697858,0.003069351301,0.009004490348,0.007696323039,-0.026555716133,-0.005936883144],
+    ["2026-07-14",-0.007751068585,-0.015620499077,0.039829096761,0.019663031165,0.006541344717,0.024683171705,0.018648564882,0.086140978245,-0.004847597149,0.000594956728,0.004005482108,-0.002417855348,0.002005646457,0.007396853667,0.000876702059,-0.015324063395,-0.015554659144,-0.009453873934,0.01358096034,0.001309211879],
+    ["2026-07-15",0.03936001552,0.027418005228,0.003299488572,0.031244434858,0.030203173429,0.011655733535,0.015874653481,0.010532004418,-0.002474728516,-0.005236500617,-0.004005482108,-0.000880547267,-0.020610874449,0.004641207315,0.018541887714,-0.027274299583,0.013395583716,-0.010343481701,0.000537306143,0.001901111396],
+    ["2026-07-16",0.017434923549,0.013731323306,-0.024292691391,-0.045390999952,-0.02492243327,-0.010897794779,-0.00162493907,-0.050385967524,0.027768671722,0.030055088793,0.009915433559,0.012368073339,-0.04145787498,-0.017481825473,-0.041417675507,0.011871619743,0.02303557568,0.021277352663,-0.020046553426,-0.000356234981],
+    ["2026-07-17",0.001439174777,-0.018316840968,-0.022379714518,-0.021933764449,-0.028279984582,-0.005991896081,-0.003584237594,-0.027993048232,-0.018184747221,-0.014500678126,0.009614433752,0.018964005175,0.003539276827,-0.00144733579,0.008926523972,0.012206627736,-0.010083740866,-0.00619576207,0.009408723239,0.003674530851],
+    ["2026-07-20",-0.021656632517,0.021279319376,0.00231479704,0.014941023082,-0.000247764166,-0.006559236104,-0.013970193906,-0.00961207463,0.005590095188,0.007039259498,0.006763185176,0.012358026794,-0.01646680759,-0.021487937393,-0.021822805981,-0.016817770972,-0.005683418453,-0.018018487245,-0.002201051276,-0.007481825773],
+    ["2026-07-21",0.003515036359,-0.011349561481,0.019534393495,-0.013845781885,-0.003163626862,0.018594405025,0.013153779762,0.028526799559,-0.013261098031,-0.016836943595,0.022329057421,0.007143169036,0.029267795886,-0.022594340949,-0.001759446136,0.00716823422,-0.006930763184,-0.016263393693,0.019423817306,-0.002745344209],
+    ["2026-07-22",-0.005660656123,-0.018805561473,0.022750524392,-0.014683141114,-0.02618603758,0.008594805203,0.006512539425,0.011576468218,-0.006767890444,-0.011810114856,0.017899584698,0.009946719123,-0.000741819263,0.018624269719,0.001437097739,0.019833099134,0.006930763184,-0.009648753454,0.011433540389,-0.002633218406],
+    ["2026-07-23",-0.013064808719,-0.022697633313,-0.015684054141,-0.073997740902,-0.034172682836,0.004841652207,-0.005532997487,-0.021612347038,-0.005162968915,-0.003181862481,0.015674550925,0.007434221928,0.005863737512,0.002775927146,0.022632457718,0.014138878903,-0.014589944345,-0.008542683745,-0.020250095842,-0.00324115303],
+    ["2026-07-24",0.034707429592,0.000314496308,-0.009239684266,0.006432077074,-0.018164258192,0.009415411737,0.012487033137,-0.012631494444,0.011705893222,0.017515318778,0.000318614543,0.001901243598,-0.006516198186,0.00138511566,0.013461960481,0.015803748014,0.010426646062,0.009822443512,0.001022315581,0.000961361417],
+    ["2026-07-27",0.01161328555,0.019201424096,-0.051232211613,0.021105514503,-0.002220260073,0.008429594392,0.001288448417,-0.012325589014,0.018907117989,0.022083304872,-0.013923431326,-0.02489794062,-0.017537155783,0.009405777895,0.022032305361,0.009634679316,0.008242164955,0.020524146558,0.007313900742,0.005988168889],
+    ["2026-07-28",0.009364939129,0.010863395045,0.002541139195,0.021658681406,-0.00077491167,0.003111388263,0.007855719843,-0.014306825639,0.011136908314,0.019812870512,-0.011240890004,-0.012818641613,-0.037842989882,0.046468423659,0.005460649522,0.002928543066,0.001680590233,0.012097626698,-0.014140046791,0.005833715242],
+    ["2026-07-29",-0.005572910984,-0.007169335513,-0.036177767496,0.008949686758,-0.013231477323,-0.035900338578,-0.025063929812,-0.052233897743,0.005820597182,0.0010123983,0.023952947035,0.022560499723,-0.07165097471,-0.034670704911,-0.036295366199,-0.00450914436,-0.018849302913,0.009854094963,0.004618798129,-0.016638240848],
+    ["2026-07-30",-0.014174923879,0.144158601035,0.026127914104,-0.009099496867,-0.082882709734,0.017655408129,0.010749302443,0.043993651555,-0.006693973554,0.024600755881,0.00140259276,0.002342692229,0.033209643145,0.031687365562,0.012498968389,-0.037253673894,-0.014755760078,-0.027695787404,0.016251873708,-0.000603667224],
+    ["2026-07-31",-0.076382927725,0.029745981588,0.028855741863,0.06517332135,0.032273151156,0.00267562361,0.003557576031,-0.00634283558,-0.000382342154,-0.007388489599,-0.009794887931,0.023231809027,0.006983011776,-0.021783739745,0.014068015575,0.002069559293,0.003674748228,0.000899692352,-0.015012957345,-0.006664691213],
+    ["2026-08-03",-0.01793190331,0.048162831661,0.028917825851,0.047648943199,0.058484743162,0.002413253316,0.00851889389,0.008487281465,-0.001257129805,-0.003723542616,-0.002447739657,-0.018718026935,0.018506899707,0.077212930115,0.024308410144,-0.007596553628,0.003316480883,-0.004416219623,0.000457404408,0.003290594622],
+    ["2026-08-04",0.019452225149,0.010525782157,0.025325024887,0.01102303199,-0.003904281793,0.013743595512,0.006699682995,0.024923796896,0.010663038525,0.000227689349,-0.007119255388,-0.014495328909,0.054520433933,0.015595761115,0.022380744604,0.002041846661,0.020752993505,0.007558783716,0.006569565835,0.007635863245],
+    ["2026-08-05",0.005222602655,-0.010915466694,0.033772589146,-0.041136522903,0.001410713494,0.004799369286,0.005548923713,0.00700305452,-0.002845099943,-0.001086245682,-0.015249498068,-0.021178458999,-0.006248490927,0.01269525269,0.01038902687,0.010380149115,-0.008208613049,0.007057026845,0.040539750292,0.00217098196],
+    ["2026-08-06",0.004523513705,0.025119836636,-0.001049694949,-0.01299687189,0.001917486306,-0.008217643699,-0.00396038125,-0.02656685119,0.005223270776,0.009542864889,0.020948871462,0.015014600176,-0.016342564489,-0.033874274441,-0.017651435124,-0.002370830671,0.001157383694,-0.002406248407,7.6988049e-05,-0.005799885455],
+    ["2026-08-07",0.002940450875,0.00026006118,0.02244140626,-0.009690494165,0.003722366226,0.003418274412,0.002694701801,0.006785227119,-0.02174799038,-0.022830078695,-0.011693030213,-0.014210336603,-0.017385562916,0.009558357955,-0.012006060732,0.008756003886,-0.00806136912,-0.00196499005,0.022331954605,0.002904194208],
+    ["2026-08-10",-0.015451186268,0.012067125301,-0.029038808532,0.009047363177,0.004751460338,0.006329214071,0.010863731895,-0.004917808068,-0.003260462196,0.000390610968,0.043161211529,0.043785064834,-0.00548885768,-0.006977639717,-0.009175067043,0.009864818271,0.004448636778,0.007215761826,0.010162275879,-0.008494166227],
+    ["2026-08-11",-0.010926985611,-0.004456051803,-0.000229848985,-0.039131285334,0.007034914507,0.006234174984,0.002189904253,-9.6644199e-05,0.005998868932,-0.003076579474,6.2671137e-05,0.008938405502,0.006888967881,0.001931259138,0.003701825271,-0.007707036998,-0.008434801132,0.005311601627,-0.003932841634,0.001583012269],
+    ["2026-08-12",-0.008762191747,-0.022846922631,0.029848870986,-0.000756432477,-0.034418558886,0.008635700939,0.01257678275,0.002703222868,-0.009415191954,-0.003050361977,-0.000313008,-0.000305059864,0.014397142003,-0.008784866307,-0.007444929176,0.004071629793,-0.007812306199,0.023990324068,0.009827899495,-0.000973900971],
+    ["2026-08-13",0.009909403902,0.008996291973,0.005385163518,0.008175107616,0.027467628884,-0.005684644952,-0.011171592271,0.005211922614,0.016637851561,0.01297535013,-0.00716165771,0.005579418008,-0.001169444962,-0.003770052434,-0.01292077503,0.004666010469,0.001248536775,-0.002502907668,-0.014828410072,0.005828761703],
+    ["2026-08-14",0.002192456026,-0.002983019537,-0.000621601411,-0.001329016168,-0.008642724526,-0.000743815762,0.006221868082,-0.003083483256,-0.003563709655,0.003960100821,0.009350176388,0.011566710909,0.002302597819,0.005800866214,0.021234763293,-0.006622860356,0.00200829968,-0.003896308506,0.00629660649,-0.006681621443],
+    ["2026-08-17",-0.001112017236,-0.030850465405,-0.00066645481,-0.005508040374,-0.036040544527,-0.005194814676,-0.00934731945,0.011374238014,-0.014689213715,-0.01242557483,0.014913116193,0.01340956253,0.028859123226,-0.025000215028,0.00284624993,0.007728879504,-0.009942119158,-0.008188170978,0.009938441945,-0.008446007649],
+    ["2026-08-18",0.014424786709,0.002661146683,-0.023699768862,0.000581280513,-0.045485229051,0.006324220065,0.0053076248,-0.010364649075,0.014963809482,0.021204905065,0.025076211269,0.014886247266,-0.047358131541,-0.01287293973,0.015204778747,0.032768844449,0.002303140604,0.007580725059,-0.01726325801,0.003803462827],
+    ["2026-08-19",0.021696263544,0.00554893499,-0.009970368893,0.001509572747,0.004331502281,-0.016627498064,-0.016641000059,-0.018253443722,0.003535299137,-0.001027855483,-0.004783039809,0.008786524948,-0.029838867972,-0.00386291915,-0.051589392482,0.008447927068,0.006462207001,-0.007843106371,0.037646486601,0.016517080278],
+    ["2026-08-20",-0.017608328087,-0.004665342765,-0.003268765328,-0.011818212885,-0.000366323158,-0.016111906213,-0.020955649661,-0.019470882153,0.000519692663,0.000226598089,0.008340302039,4.8601928e-05,-0.000931687951,-0.032474798822,-0.033076239048,-0.022339017979,-0.009813995578,-0.09597540612,0.003425436753,-0.008224532564],
+    ["2026-08-21",-0.00628364861,0.004334347944,-0.009871040402,0.012108288326,0.007428838392,8.5318769e-05,-0.00275196975,0.03658007164,0.014414467197,0.01174564313,-0.006278990198,-0.002432844783,0.015225881957,-0.004192920883,0.010764733666,0.010676956577,0.011889530462,0.001042024997,0.019317992727,-0.003528121244],
+    ["2026-08-24",0.003195080632,0.00838706982,-0.029491771965,0.009352326028,0.016448888976,0.013588385413,0.010321037284,-0.002890761653,0.030183474679,0.032582634226,-0.006440618696,-0.010676967024,-0.020599678202,-0.017614500553,-0.018922327851,0.010307955431,0.013183529608,0.02654897816,0.007834913646,0.00619644169],
+    ["2026-08-25",-0.001418808523,0.008988627348,0.021683783428,-0.003165410262,0.019538715291,0.000841454743,0.001603057886,0.021574265187,0.004513745792,-0.000817190237,-0.02100551496,-0.015882013377,0.000332844805,0.002941573999,0.022275255679,0.005285991887,-0.008219329127,-0.010478225249,0.003228990748,0.010962022037],
+    ["2026-08-26",0.011390282831,0.009432475587,-0.01603972901,-0.014398773603,0.010626623632,-0.000532816177,-0.003208751306,-0.017548798992,-0.000624984197,-0.001502778647,-0.015368986311,0.001599615615,0.013029648672,0.004773478408,0.013779953216,-0.011562641173,-0.002754716749,-0.009918076221,-0.015894093368,-0.002038691756],
+    ["2026-08-27",0.003598487286,0.017355624115,0.083770696887,-0.003955145519,-0.008786442022,-0.006416123187,-0.01718031882,0.000393937563,-0.011106017203,-0.011325948329,-0.011124230381,-0.002200083635,-0.006016102872,-0.010427114571,-0.033454967372,-0.015790702332,-0.012910643848,-0.016524501601,0.003033462272,-0.002042949401],
+    ["2026-08-28",0.016144661322,0.016631285481,-0.046829165155,0.017286977511,0.012044264522,0.009552769826,0.018625571174,-0.006631765332,0.005096867001,0.006015098011,0.001724439835,0.01040766893,-0.020714925017,-0.000333525839,-0.000437870731,0.008505034091,0.004461159736,0.004472096689,-0.032979912585,-0.003011895796],
+    ["2026-08-31",-0.008954590246,-0.012225612139,0.014738043661,-0.021110508265,-0.009875277756,-0.004484015271,-0.006116285144,-0.007854795424,-0.005860987117,-0.010113159585,0.026696723974,0.020981162404,-0.003480004382,-0.009770233443,-0.020257482638,-0.008204001735,0.009276664465,0.017119156452,-0.001150117474,-0.00435308796],
+    ["2026-09-01",0.025796622375,-0.012436857841,-0.015243739031,-0.01284185541,0.010774394629,-0.003009913445,0.00080698973,-0.018127888761,-0.017818675675,-0.014029498761,0.022120740082,0.023539476275,-0.023227779239,-0.01025548416,-0.013857422123,0.019887457624,0.007483015526,0.009962560865,-0.028989730159,-0.004083438833],
+    ["2026-09-02",-0.000523067431,-0.008418217414,0.03155175912,0.006248755314,0.024433712961,0.003571516155,0.009792127299,0.001853517127,0.015258549555,0.012042179979,-0.002433927429,0.003452908342,0.016698520686,0.015487687882,-0.00481388635,0.014714678878,0.00973291716,0.001603681051,0.015084144742,0.000976688589],
+    ["2026-09-03",0.009951536815,0.026418196217,0.017842597643,0.015774342504,0.029631741201,0.016261413791,0.007004176266,0.032818153364,0.000924470388,-0.004140138875,-0.011888723038,-0.002174334692,0.009871793689,0.007821106348,0.012006573468,0.011632194812,-0.004888698621,0.021724800991,0.018303099981,0.001463246608],
+    ["2026-09-04",-0.025426377539,-0.020638058551,0.008325944542,-0.011164818949,0.00992310484,-0.009490823566,-0.000637912327,0.000654869785,-0.009763645865,-0.011159700395,-0.017036040118,-0.012955042155,0.017099959344,0.008231693354,0.010856017539,-0.011559426283,-0.003272390607,-0.011876172188,-0.008445715996,0.001704325764],
+    ["2026-09-08",-0.011789000031,-0.011573637472,-0.020303739603,-0.00029551759,-0.005348533774,-0.01440729482,-0.004637426017,-0.002004642324,-0.017292121274,-0.014468607146,0.007434545546,0.005736115779,0.010437484158,-0.007187152257,-0.006577080961,-0.02244984516,-0.005889992414,-0.010225674969,-0.017483583086,-0.000121647956],
+    ["2026-09-09",-0.002786757181,-0.00466721058,-0.009167825722,-0.023049978482,0.063485558303,0.003388745976,0.004477838679,-0.007504961634,-0.003396577199,-0.005955830666,0.021977552044,0.018933074511,-0.008449151503,-0.020664753667,-0.028745165509,-0.007609135303,-0.020401820048,-0.00207665938,0.009040381468,-0.005734022657],
+    ["2026-09-10",0.034992875011,0.001605556363,-0.022908320238,0.005880189448,-0.014344547601,-0.003247340402,-0.001756716831,-0.008796531839,-0.000490117377,-0.003760354905,0.006070471465,-0.004923067467,-0.013032751085,-0.007879011201,-0.003910361612,-0.002736896915,0.002310774455,-0.000945343913,-0.017481834282,-0.011691802195],
+    ["2026-09-11",0.017303498035,0.006457031072,-0.000320656479,0.017583507243,0.005648429725,0.007523366575,0.002075805191,0.00918529003,0.00878466085,0.006733897939,0.004589200421,0.006091642199,0.016716685162,0.027214172649,-0.001512795067,-0.002895216466,0.015959314455,0.013341029666,0.006061929797,0.001113524709],
+    ["2026-09-14",0.002434816733,0.019540290741,-0.034155849359,0.031664726372,0.026751815018,-0.017272028686,-0.052729919135,-0.040379627846,0.012953847688,0.00914647302,-0.00549736943,-0.008868514672,-0.043149890658,-0.000855641216,-0.019026775394,0.002782595048,0.005902629775,0.017851838604,-0.014982387063,0.000741661548],
+    ["2026-09-15",-0.005237568226,-0.016538537085,0.005719257625,-0.012702342541,0.006946984802,0.006717687543,0.000840393971,-0.011989263183,0.000905617885,-0.002003911129,0.02536023639,0.026051616786,-0.000587003815,-0.002762178258,-0.033656196791,0.00329876137,0.003688454943,-0.009117395216,0.003329137053,-0.002722119085],
+    ["2026-09-16",0.003224095355,-0.013814004191,0.008120756059,-0.006135123846,0.004569970762,-0.010179492028,-0.027594987283,-0.040420202814,-0.012564630689,-0.00967565176,-0.036078891831,-0.029025377023,-0.001047080144,-0.037560570007,0.018873074331,0.000299306777,0.002383492644,-0.00547333198,-0.006133202523,0.002104010891],
+    ["2026-09-17",0.013713790164,0.015080499173,0.025114433082,0.012923945674,0.013278277279,0.001117015591,0.00482424738,0.014279520289,-0.002699611893,-0.003564293273,-0.000306265137,0.000141887984,0.020047652841,-0.024865962496,0.00181997187,0.010939657198,0.00359850554,-0.006626549811,0.016757752794,0.011066217679],
+    ["2026-09-18",-0.002584984446,-0.008007860279,0.013269857683,0.006342730774,-0.024569866647,0.001030167209,-0.007764697169,-0.010002851707,-0.004443025389,-0.000866512026,0.001652267846,-0.009784493609,0.012963911036,0.006072877761,0.00254876918,-0.000851493188,-0.007892933083,-0.000561985378,0.007029228799,-0.006501939131],
+    ["2026-09-21",0.008443218463,0.015732805369,0.022729769857,0.015415253517,0.108212565967,0.006754896532,0.003976140513,0.018292406525,0.004497158531,0.004254647312,-0.032565580589,-0.028270422883,0.009240363781,0.014774261554,0.014970106512,-0.001927875998,-0.002119818495,0.00663026256,-0.006978975187,0.006746563544],
+    ["2026-09-22",0.002268836114,-0.007222823622,0.006531487261,-0.010791311815,-0.006292979445,-0.034799167253,-0.030836331182,-0.010372693048,-0.02161315918,-0.020934577273,0.002586745826,-0.006205671942,-0.010452468173,-0.01719897344,0.000657990286,-0.001039558485,0.014543269854,0.024638130278,0.004233214201,-0.000611532126],
+    ["2026-09-23",-0.008067802865,0.005187357071,-0.014789655937,-0.038699199857,0.010130430726,-0.007291297035,-0.00356507974,-0.01392498578,-0.001437348172,0.0072234203,0.015753198963,0.015199320835,0.004950538812,0.011115374037,0.001815224369,-7.4287408e-05,-0.00561560973,0.003716261063,-0.018135315945,-0.015905659289],
+    ["2026-09-24",-0.003269109293,-0.005327908476,-0.004132480201,0.013320001597,0.044024025925,0.003046979921,0.000535549055,-0.014056648067,0.017711209238,0.010941530323,0.005628272006,0.000680964502,-0.00837221945,-0.015779268525,-6.2506165e-05,0.00559414272,-0.011669746814,-0.026959293711,-0.003033517322,-0.013009935353],
+    ["2026-09-25",0.015214690793,0.035976666499,0.002179498175,0.004546339004,-0.033915369197,0.01320402934,0.011886984399,0.013084355775,-0.001631814688,0.00276962665,-0.009605659988,-0.005852209718,0.020076608274,0.006432540422,0.022602160498,0.001992997495,0.003768315623,0.00361838331,0.004381617524,-0.001259930843],
+    ["2026-09-28",-0.007859184809,-0.013555994557,0.016698968084,-0.003407792789,-0.049134765326,-0.019039830876,-0.021931868116,-0.020705683187,0.00097937506,0.001074016794,0.011946526632,0.009347166572,-0.001985985754,-0.07156746414,-0.02742959512,0.002687932322,0.018967006698,0.006921720005,-0.040196252638,-0.008864147985],
+    ["2026-09-29",-0.026955802098,-0.000510760026,-0.007235736044,-0.005353433402,0.031864390034,-0.004794690263,-0.009236724818,-4.3698363e-05,-0.005070683336,-0.008269761151,-0.007225136366,-0.009689626915,0.008125936475,0.017685269473,-0.001100366953,-0.016237048698,-0.004775468767,-0.017909820783,0.013091698198,-0.004972850599],
+    ["2026-09-30",0.010929721562,0.007711526183,0.005136200142,0.00922626441,-0.018593793228,-0.012466260114,-0.009690153203,-0.017483661355,-0.018064321919,-0.021721862721,0.008639371391,-0.000832102655,-0.019360266205,-0.008722874685,-0.017773148981,-0.010633083865,-0.020709268511,-0.027336600358,-0.005368450119,-0.005769015691],
+    ["2026-10-01",-0.008140627324,-0.000195079281,0.010800539177,-0.01711847564,0.001033691552,0.007078279442,-0.012943981832,-0.004106784742,0.001446187058,-0.002669159228,0.006553013056,0.014052878322,0.019009319283,0.032937165482,0.000320181058,-0.023233654547,-0.009196934555,0.003266445087,0.005028856623,0.003119052387],
+    ["2026-10-02",0.010150507357,0.009181718764,0.013295935437,0.015431437852,0.002957374388,-0.002403967167,0.000372170787,0.006547284953,0.002248404806,0.004100694674,0.00115906841,-0.001981647511,0.02281516485,0.006634892635,-0.009100507716,-0.010219867065,0.006646864022,0.0,-0.006868541968,-0.002964089712],
+    ["2026-10-05",-0.002400267625,0.014673455294,0.020937624516,0.008609126656,0.018803540361,0.0,0.004640379557,-0.010133576864,0.024783186919,0.022080860557,-6.0950408e-05,-0.001065024138,0.003212189637,-0.004349164671,-0.008936900495,-0.012181884661,0.007082702156,0.007738991967,-0.001553336156,-0.004786826377],
+    ["2026-10-06",0.002220497609,0.007814325785,0.001422226354,0.003486257124,-0.004078963328,0.001661569799,0.00166528214,0.004154912237,0.002512331919,0.003518505106,0.002922557448,0.005361695682,0.017878662633,-0.015162071353,0.00990708006,0.007287717874,0.016783202317,0.020069428373,0.007140828179,0.002202131422],
+    ["2026-10-07",0.009070619194,0.00086868236,-0.00742595029,0.008078211033,-0.024066532889,-0.005144859712,-0.010593904331,-0.011174770506,0.003931403466,0.006123327922,-0.002617655351,-0.011775395835,-0.059172857091,-0.007933610883,-0.01882576092,0.014301843527,-0.003983401354,0.008915425984,-0.016857179974,-0.001683517198],
+    ["2026-10-08",0.011076953397,-0.013588616781,-0.029877232608,-0.006325215862,-0.000582419801,0.005567417877,0.001680204851,-0.005220935116,0.008029991331,0.008210917997,0.026764401812,0.030720028027,-0.02192624663,-0.00303139176,0.006565580778,-0.00765154503,0.018565506324,0.021946691784,0.00726309418,0.009289159051],
+    ["2026-10-09",-0.011166038754,0.023562202456,-0.005220113483,0.009629319518,-0.003084322296,0.004725936455,0.013156848408,0.014320407414,0.027218891128,0.026226105424,0.002607875236,0.002030452387,0.005373718849,0.013858230624,0.008406478293,0.019154086073,0.004240924329,0.007120042063,0.015618744122,0.001411663753],
+    ["2026-10-12",0.012780321957,0.011298963258,-0.0129939994,0.00300973438,0.033239979253,0.003926326738,0.004775071196,-0.001531345599,0.009861590112,0.010048828466,0.018822564676,0.014146119843,-0.001375088856,-0.004580496746,0.001426634125,0.008721113342,0.012942415779,0.015417169018,-0.00633860909,0.000897205779],
+    ["2026-10-13",0.000879461665,0.00424113953,0.009673793197,0.003000703054,0.025960271439,-0.008622153069,-0.011424534456,-0.002284658334,0.017292554061,0.016185104942,0.011148851658,0.012617750598,-0.033829441844,-0.016011376724,-0.003277818612,-0.059040540968,-0.001044952247,-0.007099808396,-0.001256789629,0.004091627151],
+    ["2026-10-14",0.004939880584,-0.018122613164,-0.032104491705,-0.017507743859,-0.033282214242,0.011549396134,-0.048799425245,-0.014898930719,-0.011758974278,-0.002582693378,0.016691172112,0.019601791977,-0.03128219969,-0.009861331623,-0.001984921746,0.021094513301,0.022548414185,0.033972841981,-0.01499387477,0.006613199249],
+    ["2026-10-15",-0.002803139095,0.010716490841,-0.018562580446,0.004534595883,-0.001112432593,0.000745367578,0.006014207144,0.014192394822,0.021032648355,0.02145120975,-0.013250491734,-0.012325637747,-0.017971413071,0.021801083436,0.016090331548,-0.002484288838,0.003507569135,0.014613762937,0.017714978572,0.013597137283],
+    ["2026-10-16",0.004259923492,-0.019448670145,-0.01437335038,-0.025022702497,-0.037886975019,0.012410384951,-0.009132507256,-0.01130595196,0.007128974864,0.00178315672,0.024318321584,0.025524051473,-0.006655761889,0.00781136065,0.005848207428,0.008961580767,0.014347872971,0.007943212381,-0.001830688053,0.000999892931],
+    ["2026-10-19",-0.001515114187,0.008413695864,0.01372866721,0.010485357964,-0.005499161557,-0.018388939833,-0.016532558436,-0.006237761366,0.000769731875,-0.00165333472,-0.003918680822,-0.002759503863,-0.00682443228,0.00634119694,-0.008158570482,-0.006950054507,-0.010472027361,-0.000926282016,-0.006091675099,-0.0073977491],
+    ["2026-10-20",-0.010081527428,-0.003097519504,-0.002860021881,-0.011395950536,-0.015989598884,0.005173566659,0.004949035203,0.010257978639,0.009018068123,0.00650049745,-0.002358583381,0.005954583876,-0.000758013111,-0.004975248943,-0.037343793631,0.021709833554,0.010283759295,-0.007186659471,-0.005387312142,0.008396547631],
+    ["2026-10-21",0.013138585241,0.002028557972,0.025090267754,-0.016354918184,0.004699088934,-0.000208836821,0.002760786454,0.022252541247,0.003143377924,0.003539732499,0.001292253133,0.004729327329,0.020431332099,0.009457928418,-0.013395047901,-0.006110486385,-0.015688637515,-0.000424319311,0.003436477873,0.001371780796],
+    ["2026-10-22",0.012221929426,-0.022524014933,-0.044965861044,-0.031991584858,-0.072329687564,0.004019495628,0.005890514774,-0.01494441374,0.015787403078,0.016865782378,0.000785854454,-0.000441078652,-0.050084655998,-0.024907143878,-0.007940037929,0.037424175071,0.054288602522,0.027793515242,-0.02660765843,0.018521335837],
+    ["2026-10-23",-0.001408135964,0.00656082234,-0.00590780819,-0.012445297608,-0.009647965397,-0.014847970824,-0.010232290011,-0.017680338409,-0.01561582521,-0.015293057348,0.027558254289,0.028400100041,-0.024515048585,0.004256473744,-0.027281617329,-0.014301487744,-0.02138799209,-0.010207161737,-0.006498071277,-0.004905571734],
+    ["2026-10-26",-0.011046345479,0.015306179541,0.023609833814,-0.010706382463,-0.018945252585,0.00739170455,-0.000791470457,0.019899395327,-0.009260234588,-0.016328833882,0.007233109033,-0.005158959623,0.009814975003,-0.000212438511,0.009720068835,0.009394292834,-0.006854928663,0.003330850988,0.003295135219,0.004171301169],
+    ["2026-10-27",0.00923296649,-0.002387311591,0.008941399067,0.011861191904,-0.016582422933,0.005225218151,0.003162054931,0.020487672348,-0.005707134414,-0.005967278895,-0.025409479057,-0.016426525015,0.030142298809,-0.113054737178,0.031499511045,0.009083764432,-0.004324007706,-0.008096544528,0.012052548055,-0.000612319903],
+    ["2026-10-28",-0.009465661426,-0.000602469961,-0.01181587418,0.013354895276,-0.012493286831,0.010398645797,0.003348731013,0.014589699231,-0.003140315976,0.000754035544,0.011659878016,0.00424106756,9.8139504e-05,-0.006203009933,0.011590173568,0.008559197953,-0.006110455565,-0.004620135567,0.003298548083,-0.007871198078],
+    ["2026-10-29",0.014666743238,-0.001639777225,-0.008017948914,-0.135146448375,0.019450786136,0.012535306303,0.005686865441,0.002763235186,0.024510008908,0.040759752345,0.006952970725,0.00981211817,-0.097065327015,0.032434607562,0.038820801785,0.015231751963,0.014615294798,0.020665708296,-0.013314131366,0.006154686199],
+    ["2026-10-30",-0.012342669999,-0.015646040725,-0.04313364881,-0.014122262028,-0.015377394315,-0.019218299093,-0.02234400606,-0.036419936234,0.007401723344,0.003627199365,0.021375046117,0.017388775556,-0.038803763456,-0.00639160139,-0.036598377311,-0.007293999248,0.006084020351,0.018467611928,-0.03531811389,0.00428572098],
+    ["2026-11-02",-0.01847917581,-0.028747420637,-0.012687663931,-0.003042094302,-0.013522142265,0.010448364149,-0.008837145992,0.004650711296,0.028413312927,0.031002885855,-0.041322787101,-0.033459487,-0.014769318054,0.022194258047,0.045281258842,-0.009710325,0.012241349949,0.03328332881,0.016364317552,0.002855036243],
+    ["2026-11-03",-0.019158488924,0.026983251934,0.022655427119,0.003720832046,0.023295587753,-0.007663252532,0.001813971131,-0.002930611857,-0.012034168381,-0.016732406763,-0.012376594411,-0.011036689101,0.016678377724,-0.011987160766,0.0153668341,-0.016358599586,-0.009213258602,-0.022412356034,-0.006630488895,-0.007614906994],
+    ["2026-11-04",0.051698510046,0.064677619736,-0.032252918248,0.031287682964,0.014340382266,0.040956830538,0.038903142572,0.034990848457,0.037694484715,0.038645271165,-0.047250138316,-0.037586614027,-0.053730731631,0.021067848199,0.027012035585,0.037424425978,0.03194156838,0.033936237546,0.036163778081,0.007981886976],
+    ["2026-11-05",-0.015396516282,-0.036404915527,-0.097160680011,-0.022258085469,-0.040359110448,-0.042852272204,-0.03689150488,-0.065746132527,-0.032546340303,-0.025230918533,-0.023733068572,-0.018749608449,-0.065808799695,-0.025752496102,-0.045709471094,-0.014581811011,-0.00131571822,-0.011288974664,0.008021648079,0.002077075295],
+    ["2026-11-06",-0.005243731816,-0.00997628698,0.027375124666,0.007790614644,0.008344159653,-0.008484358414,-0.00685625119,-0.003608557035,0.000142011487,-0.00492117989,0.003442231826,-0.001503986019,0.008972684016,0.005203792676,0.026679887835,0.014219795262,-0.010225726439,-0.017375295724,-0.007941115522,-0.000122088939],
+    ["2026-11-09",0.024010639762,0.027088656162,-0.043641105746,0.011764208635,0.049901637276,0.022437634024,0.022607766864,0.045605026621,-0.001160049316,0.004753484779,-0.00689653998,-0.008644555139,0.069573885807,-0.005899658602,0.037346148655,0.021099325254,0.017500227375,0.001114794437,0.018642943717,0.000488173261],
+    ["2026-11-10",-0.006235717871,-0.022294451982,-0.056292906881,-0.002675757909,3.1213214e-05,-2.9172691e-05,0.002568431101,0.004371301764,0.00383712806,0.004609644553,-0.001579542183,0.002085355943,-0.02418470556,0.005784375058,0.007038398866,-0.004725601066,0.002017902796,-0.000875766207,-0.027161903339,-0.013264771447],
+    ["2026-11-11",0.020223938669,-0.02282197796,0.028254733497,0.020901909811,-0.019872157965,0.003851454246,-0.000197378124,0.018095208072,0.006010242191,0.002864501156,0.013527606692,0.009705590814,0.028732823739,0.006668157666,0.014221719768,-0.001318517412,-0.00588712483,0.000955299146,-0.011408703191,0.000494448918],
+    ["2026-11-12",-0.001351601004,0.003581932258,-0.044370618483,0.017732457487,-0.00824041163,-0.001661320695,-0.003162680101,-0.014355767501,-0.012389892789,-0.012380908083,0.018247655423,0.014291644844,0.006081838798,-0.017279116175,-0.035306037537,0.01102976152,0.002144776596,0.004129317955,-0.028555111769,-0.014940479015],
+    ["2026-11-13",0.0039091216,0.001681172183,-0.020302157628,-0.009857677979,0.028580175348,0.009782214896,0.010046418436,0.003234716743,0.012883301718,0.013076898759,0.004759517818,0.016229901265,-0.008428255942,-0.000291520488,0.002867227677,0.007834629913,0.010478764225,0.014944386241,0.001576703138,-0.004274097902],
+    ["2026-11-16",-0.009844209798,-0.011306748831,-0.042076532418,-0.041594247474,-0.024100258916,-0.023320785275,-0.018595958331,-0.027677249071,0.001642725695,0.00078618119,-0.015755812254,-0.012585135242,-0.050767329798,-0.037305340083,-0.020183655938,-0.011261745051,0.018785927596,0.002495185109,-0.007114910485,0.0],
+    ["2026-11-17",-0.002469158229,-0.022945033166,-0.004364529794,-0.012484163168,-0.012109839334,-0.024695569969,-0.012861977982,-0.01585051049,-0.022984071341,-0.024445997187,0.002035510729,-0.004662141572,0.000525704136,-0.007960407479,0.003744751747,-0.013719502807,-0.007541968981,-0.006955109645,-0.001275802011,0.002139380392],
+    ["2026-11-18",0.001533331361,0.004041292633,-0.029373561454,0.007962469824,-0.004031562205,-0.017888489946,-0.010777913941,-0.004958057595,-0.003725981332,-0.003661450675,-0.040458275468,-0.040316723017,-0.021283353258,-0.006119595486,0.005194854179,-0.021763707226,-0.008362423853,-0.001255461829,-0.032554400203,0.008387082412],
+    ["2026-11-19",-0.009235366884,-0.017919970978,-0.033545348779,-0.035240536103,-0.033253987044,-0.012074655764,-0.006975821357,-0.02981544034,-0.031734717316,-0.0265712045,-0.010328464535,0.0030069139,-0.039051113227,-0.014841711855,-0.028503586793,-0.020599418223,-0.014432066823,-0.010418402736,-0.017771834915,0.001619197634],
+    ["2026-11-20",-0.019226618256,-0.028043593316,-0.15092483265,-0.027402011724,-0.061173969596,-0.030727752253,-0.032007727021,-0.069420286363,-0.000945144788,-0.001453526959,0.006647539991,0.009014909748,-0.051394147668,-0.029205585293,-0.029469148435,0.012388320857,0.009014882285,0.015040214602,-0.037417928801,0.013597224387],
+    ["2026-11-23",0.018854266115,0.016335773138,0.273703712683,0.061438040178,0.063485885228,0.019548143505,0.023115096623,0.0408032675,0.018564017234,0.01568534074,-0.019502726777,-0.010614259848,0.069229172195,0.040850219309,0.036905071186,-0.001554142243,0.001357117272,0.012658926398,0.030952764943,0.00294232766],
+    ["2026-11-24",0.014193570556,0.007343538387,-0.060374715842,-0.010870706154,-0.013104174941,0.001388546154,0.008686755355,-0.021600672237,0.017865843395,0.018645540841,0.008441022891,0.012340467988,-0.011786750495,0.007362429502,-0.010105080413,0.028433414772,0.016780556036,0.02084917045,-0.02299363772,-0.002451338123],
+    ["2026-11-25",0.004255566941,-0.012575490192,-0.039916035962,-0.021552882661,0.033461219032,-0.00113598356,-0.000411955872,-0.006210144202,0.018094376588,0.019168206092,-0.000948398147,0.010579593815,0.005644100747,0.005729641759,-0.003306999051,-0.009157000909,0.004396851246,-0.002800343304,0.006126531417,0.009161488614],
+    ["2026-11-27",0.008290032334,0.005942371688,0.007938948315,0.006787550636,0.030789059553,0.019447232855,0.010859624723,0.014672753032,0.012108545005,0.010535771996,0.013196891588,0.007085528093,0.032659856032,0.016337022355,0.021719605931,0.005714847802,-0.002138144772,0.008978838822,0.021002454015,-0.011864872272],
+    ["2026-11-30",-0.012743340525,-0.011530139044,0.013595757867,0.070891993133,0.007144899824,-0.002014642328,-0.008801618773,0.021492897337,-0.001887424826,-0.004794373693,0.008207005492,-0.002167522536,0.018589341282,0.022350594376,0.02367266176,-0.016652784047,0.000578370853,-0.023560947445,-0.006751207223,0.002948834855],
+    ["2026-12-01",-0.00796951863,-0.024392002953,0.02664923955,0.016198247793,0.022631757338,0.005569111391,0.001232820645,0.022018679671,-0.00885541741,-0.003546720214,0.003769978256,0.007612795666,0.030511069169,0.01480048472,0.015881649725,-0.019189418315,-0.005449618748,-0.020825994232,-0.004616990879,-0.020200264151]
+  ]
+}
+  </script>
+  <script>
+    'use strict';
+    const byId = id => document.getElementById(id);
+    const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+    // Tabs support the same controls via pointer and keyboard.
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    function showTab(tab) {
+      for (const candidate of tabs) {
+        const active = candidate === tab;
+        candidate.setAttribute('aria-selected', active);
+        candidate.tabIndex = active ? 0 : -1;
+        byId(candidate.getAttribute('aria-controls')).hidden = !active;
+      }
+    }
+    for (const [index, tab] of tabs.entries()) {
+      tab.addEventListener('click', () => showTab(tab));
+      tab.addEventListener('keydown', event => {
+        const choices = {ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: tabs.length - 1};
+        if (!Object.hasOwn(choices, event.key)) return;
+        event.preventDefault();
+        const next = tabs[choices[event.key]];
+        showTab(next);
+        next.focus();
+      });
+    }
+
+    function seededRandom(seed) {
+      return () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+    }
+
+    const patterns = byId('pattern');
+    const kernel = byId('kernel');
+    const magnitude = byId('magnitude');
+    const stage = byId('split-stage');
+    const split = byId('split');
+    const preview = byId('image-canvas');
+    const previewContext = preview.getContext('2d');
+    const {width, height} = preview;
+    const sourcePixels = new Uint8ClampedArray(width * height);
+    const original = document.createElement('canvas');
+    const filtered = document.createElement('canvas');
+    for (const canvas of [original, filtered]) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+
+    const presets = {
+      sobel_x: [-1, 0, 1, -2, 0, 2, -1, 0, 1],
+      sobel_y: [-1, -2, -1, 0, 0, 0, 1, 2, 1],
+      gaussian_blur: [1, 2, 1, 2, 4, 2, 1, 2, 1].map(weight => weight / 16),
+      sharpen: [0, -1, 0, -1, 5, -1, 0, -1, 0],
+      laplacian: [0, -1, 0, -1, 4, -1, 0, -1, 0]
+    };
+    let lastPreset = kernel.value;
+    let pendingFilter = 0;
+    const weights = Array.from({length: 9}, (_, index) => {
+      const input = document.createElement('input');
+      input.className = 'number';
+      input.type = 'number';
+      input.step = 'any';
+      input.setAttribute('aria-label', `Weight row ${Math.floor(index / 3) + 1}, column ${index % 3 + 1}`);
+      input.addEventListener('input', () => {
+        kernel.value = 'custom';
+        scheduleFilter();
+      });
+      byId('weights').append(input);
+      return input;
+    });
+
+    function paintGray(canvas, pixels) {
+      const context = canvas.getContext('2d');
+      const frame = context.createImageData(width, height);
+      for (let i = 0; i < pixels.length; i++) {
+        frame.data[4 * i] = frame.data[4 * i + 1] = frame.data[4 * i + 2] = pixels[i];
+        frame.data[4 * i + 3] = 255;
+      }
+      context.putImageData(frame, 0, 0);
+    }
+
+    function shapePixel(x, y) {
+      const ring = Math.hypot(x - 161, y - 140);
+      const smallRing = Math.hypot(x - 361, y - 137);
+      let value = 24 + (x % 24 < 1 || y % 24 < 1 ? 16 : 0);
+      if (x >= 203 && x <= 442 && y >= 83 && y <= 202) value = y % 12 < 3 ? 120 : 68;
+      if (ring < 94) value = ring > 81 ? 232 : (ring > 56 ? 134 : 50);
+      if (smallRing < 69) value = smallRing < 49 ? 34 : 205;
+      if (y >= 217 && y < 239 && x >= 283 && x < 430) value = 65 + 7 * Math.floor((x - 283) / 8);
+      return value;
+    }
+
+    function updatePattern() {
+      const pattern = patterns.value;
+      const random = seededRandom(97);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          let value;
+          if (pattern === 'checker') value = (Math.floor(x / 32) + Math.floor(y / 32)) % 2 ? 224 : 31;
+          else if (pattern === 'noise') value = 28 + 176 * x / width + 70 * (random() - 0.5) + 15 * Math.sin(y / 16);
+          else value = shapePixel(x, y);
+          sourcePixels[y * width + x] = value;
+        }
+      }
+      paintGray(original, sourcePixels);
+      scheduleFilter();
+    }
+
+    function drawSplit() {
+      const position = Number(split.value);
+      const divider = Math.round(width * position / 100);
+      previewContext.drawImage(original, 0, 0);
+      if (divider < width) {
+        previewContext.drawImage(filtered, divider, 0, width - divider, height,
+          divider, 0, width - divider, height);
+      }
+      stage.style.setProperty('--split', `${position}%`);
+      stage.querySelector('.before').hidden = position < 12;
+      stage.querySelector('.after').hidden = position > 88;
+      byId('split-value').value = `${position}% original`;
+    }
+
+    function filterImage() {
+      pendingFilter = 0;
+      const coefficients = weights.map(input => Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : 0);
+      const output = new Uint8ClampedArray(width * height);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          let value = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            if (y + dy < 0 || y + dy >= height) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              if (x + dx < 0 || x + dx >= width) continue;
+              value += sourcePixels[(y + dy) * width + x + dx] * coefficients[3 * (dy + 1) + dx + 1];
+            }
+          }
+          output[y * width + x] = magnitude.checked ? Math.abs(value) : value;
+        }
+      }
+      paintGray(filtered, output);
+      drawSplit();
+    }
+
+    function scheduleFilter() {
+      if (!pendingFilter) pendingFilter = requestAnimationFrame(filterImage);
+    }
+
+    function selectPreset(name) {
+      lastPreset = name;
+      kernel.value = name;
+      weights.forEach((input, index) => { input.value = presets[name][index]; });
+      magnitude.checked = name.startsWith('sobel') || name === 'laplacian';
+      scheduleFilter();
+    }
+
+    function moveDivider(event) {
+      const bounds = stage.getBoundingClientRect();
+      split.value = Math.round(clamp((event.clientX - bounds.left) / bounds.width, 0, 1) * 100);
+      drawSplit();
+    }
+
+    patterns.addEventListener('change', updatePattern);
+    kernel.addEventListener('change', () => selectPreset(kernel.value));
+    magnitude.addEventListener('change', scheduleFilter);
+    split.addEventListener('input', drawSplit);
+    byId('reset-kernel').addEventListener('click', () => selectPreset(lastPreset));
+    stage.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      stage.setPointerCapture(event.pointerId);
+      moveDivider(event);
+    });
+    stage.addEventListener('pointermove', event => {
+      if (stage.hasPointerCapture(event.pointerId)) moveDivider(event);
+    });
+    selectPreset(lastPreset);
+    updatePattern();
+
+    const {sectors, observations} = JSON.parse(byId('real-returns').textContent);
+    const tickers = sectors.flatMap(sector => sector.tickers);
+    const sectorNames = sectors.flatMap(sector => sector.tickers.map(() => sector.name));
+    const ASSETS = tickers.length;
+    const WINDOW = 40;
+    // Convert decimal returns to percentage points so covariance is in pp².
+    const returns = Float64Array.from(observations.flatMap(row => row.slice(1)), value => 100 * value);
+    const heat = byId('heat-canvas');
+    const heatContext = heat.getContext('2d');
+    const scrubber = byId('window-start');
+    const modes = [...document.querySelectorAll('[data-mode]')];
+    const matrixOrigin = 98;
+    const cellSize = 23;
+    const matrixWidth = ASSETS * cellSize;
+    let matrix;
+    let mode = 'correlation';
+    let colorMax = 1;
+    let cell = [tickers.indexOf('NVDA'), tickers.indexOf('GLD')];
+
+    function rollingWindow(start) {
+      const centered = new Float64Array(ASSETS * WINDOW);
+      for (let asset = 0; asset < ASSETS; asset++) {
+        let sum = 0;
+        for (let t = 0; t < WINDOW; t++) sum += returns[(start + t) * ASSETS + asset];
+        const mean = sum / WINDOW;
+        for (let t = 0; t < WINDOW; t++) {
+          centered[asset * WINDOW + t] = returns[(start + t) * ASSETS + asset] - mean;
+        }
+      }
+
+      const values = new Float64Array(ASSETS * ASSETS);
+      for (let i = 0; i < ASSETS; i++) {
+        for (let j = i; j < ASSETS; j++) {
+          let sum = 0;
+          for (let t = 0; t < WINDOW; t++) sum += centered[i * WINDOW + t] * centered[j * WINDOW + t];
+          values[i * ASSETS + j] = values[j * ASSETS + i] = sum / (WINDOW - 1);
+        }
+      }
+      return values;
+    }
+
+    function updateHeatmap() {
+      const start = Number(scrubber.value);
+      matrix = rollingWindow(start);
+      const dayRange = `${observations[start][0]} to ${observations[start + WINDOW - 1][0]}`;
+      byId('day-range').value = dayRange;
+      scrubber.setAttribute('aria-valuetext', dayRange);
+      colorMax = 1;
+      if (mode === 'covariance') {
+        colorMax = Math.max(1e-8, ...matrix.map(Math.abs));
+      }
+      const scale = mode === 'correlation' ? '1' : colorMax.toFixed(2);
+      byId('scale-label').textContent = mode === 'correlation' ? 'Correlation scale' : 'Covariance scale (pp²)';
+      byId('scale-low').textContent = `−${scale}`;
+      byId('scale-high').textContent = `+${scale}`;
+      drawHeatmap();
+    }
+
+    function matrixValue(i, j) {
+      const covariance = matrix[i * ASSETS + j];
+      if (mode === 'covariance') return covariance;
+      const deviation = Math.sqrt(matrix[i * ASSETS + i] * matrix[j * ASSETS + j]);
+      return deviation > 0 ? clamp(covariance / deviation, -1, 1) : 0;
+    }
+
+    function cellColor(value) {
+      const base = [38, 55, 71];
+      const edge = value < 0 ? [110, 172, 247] : [242, 182, 125];
+      const amount = clamp(Math.abs(value) / colorMax, 0, 1);
+      return `rgb(${base.map((channel, i) => Math.round(channel + (edge[i] - channel) * amount)).join(',')})`;
+    }
+
+    function drawHeatmapAxes(context) {
+      context.fillStyle = '#adbfcd';
+      context.textBaseline = 'middle';
+      context.font = '14px monospace';
+      for (const [index, ticker] of tickers.entries()) {
+        const center = matrixOrigin + (index + 0.5) * cellSize;
+        context.textAlign = 'right';
+        context.fillText(ticker, matrixOrigin - 8, center);
+        context.save();
+        context.translate(center, matrixOrigin - 8);
+        context.rotate(-Math.PI / 2);
+        context.textAlign = 'left';
+        context.fillText(ticker, 0, 0);
+        context.restore();
+      }
+
+      context.font = '600 14px system-ui';
+      context.textAlign = 'center';
+      let offset = 0;
+      for (const sector of sectors) {
+        const span = sector.tickers.length * cellSize;
+        const edge = matrixOrigin + offset;
+        const center = edge + span / 2;
+        const lines = sector.name.replace(' & ', ' &\n').split('\n');
+        context.fillStyle = '#adbfcd';
+        lines.forEach((line, i) => context.fillText(line, center, 32 + 16 * (i - lines.length + 1), span - 4));
+        context.save();
+        context.translate(32, center);
+        context.rotate(-Math.PI / 2);
+        lines.forEach((line, i) => context.fillText(line, 0, 16 * (i - lines.length + 1), span - 4));
+        context.restore();
+        if (offset > 0) {
+          context.fillStyle = '#718596';
+          context.fillRect(matrixOrigin, edge - 2, matrixWidth, 2);
+          context.fillRect(edge - 2, matrixOrigin, 2, matrixWidth);
+        }
+        offset += span;
+      }
+    }
+
+    function drawHeatmap() {
+      const context = heatContext;
+      context.fillStyle = '#101922';
+      context.fillRect(0, 0, heat.width, heat.height);
+      for (let i = 0; i < ASSETS; i++) {
+        for (let j = 0; j < ASSETS; j++) {
+          context.fillStyle = cellColor(matrixValue(i, j));
+          context.fillRect(matrixOrigin + j * cellSize, matrixOrigin + i * cellSize, cellSize - 1, cellSize - 1);
+        }
+      }
+      drawHeatmapAxes(context);
+      const [i, j] = cell;
+      context.strokeStyle = '#f4faff';
+      context.lineWidth = 2;
+      context.strokeRect(matrixOrigin + j * cellSize, matrixOrigin + i * cellSize, cellSize - 1, cellSize - 1);
+      byId('cell-pair').textContent = `${tickers[i]} × ${tickers[j]}`;
+      byId('cell-sector').textContent = sectorNames[i] === sectorNames[j]
+        ? sectorNames[i] : `${sectorNames[i]} × ${sectorNames[j]}`;
+      byId('cell-value').value = matrixValue(i, j).toFixed(3);
+      byId('cell-unit').textContent = mode === 'correlation' ? 'Pearson correlation' : 'Sample covariance (percentage points²)';
+    }
+
+    function pointToCell(event) {
+      const bounds = heat.getBoundingClientRect();
+      const row = Math.floor(((event.clientY - bounds.top) * heat.height / bounds.height - matrixOrigin) / cellSize);
+      const col = Math.floor(((event.clientX - bounds.left) * heat.width / bounds.width - matrixOrigin) / cellSize);
+      if (row < 0 || row >= ASSETS || col < 0 || col >= ASSETS || (row === cell[0] && col === cell[1])) return;
+      cell = [row, col];
+      drawHeatmap();
+    }
+
+    heat.addEventListener('pointermove', event => { if (event.pointerType === 'mouse') pointToCell(event); });
+    heat.addEventListener('click', pointToCell);
+    heat.addEventListener('keydown', event => {
+      const offsets = {ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0]};
+      if (!Object.hasOwn(offsets, event.key)) return;
+      event.preventDefault();
+      cell = cell.map((index, dimension) => clamp(index + offsets[event.key][dimension], 0, ASSETS - 1));
+      drawHeatmap();
+    });
+    scrubber.addEventListener('input', updateHeatmap);
+    for (const button of modes) {
+      button.addEventListener('click', () => {
+        mode = button.dataset.mode;
+        modes.forEach(candidate => candidate.setAttribute('aria-pressed', candidate === button));
+        updateHeatmap();
+      });
+    }
+    scrubber.max = observations.length - WINDOW;
+    scrubber.value = scrubber.max;
+    byId('first-date').textContent = observations[0][0];
+    byId('last-date').textContent = observations.at(-1)[0];
+    updateHeatmap();
+
+    // The checked-in snapshot also works when the page is opened as a local file.
+    const algorithms = {
+      scalar: ['Scalar', 'var(--slate)'], tiled: ['Tiled', 'var(--amber)'],
+      avx2: ['AVX2', 'var(--blue)'], avx2_omp: ['AVX2 + OpenMP', 'var(--teal)']
+    };
+    const metricUnits = {ms: 'ms', mpixels_per_sec: 'MPixels/s', gflops: 'GFLOPS', speedup: '×'};
+    const number = (value, digits) => value.toLocaleString('en-US', {
+      minimumFractionDigits: digits, maximumFractionDigits: digits
+    });
+    const formatMetric = (value, metric) => number(value, metric === 'ms' ? 3 : metric === 'mpixels_per_sec' ? 1 : 2);
+
+    function element(tag, className, content) {
+      const item = document.createElement(tag);
+      item.className = className;
+      if (content !== undefined) item.textContent = content;
+      return item;
+    }
+
+    function benchmarkChart(prefix, filename, filters, selectRows, throughput) {
+      const chart = byId(`${prefix}-bars`);
+      const readout = byId(`${prefix}-readout`);
+      const metric = byId(`${prefix}-metric`);
+      let data = JSON.parse(byId(`${prefix}-data`).textContent);
+      let preferred = 'avx2_omp';
+
+      function render() {
+        const rows = Object.keys(algorithms).map(algo => data.find(row => row.algo === algo && selectRows(row))).filter(Boolean);
+        const field = metric.value;
+        const maximum = Math.max(1e-12, ...rows.map(row => row[field]));
+        const buttons = [];
+        function describe(row) {
+          const stats = ['ms', throughput, 'speedup'].map(key => {
+            const space = key === 'speedup' ? '' : ' ';
+            return `${formatMetric(row[key], key)}${space}${metricUnits[key]}`;
+          });
+          readout.value = `${algorithms[row.algo][0]} · ${stats.join(' · ')}`;
+        }
+        for (const row of rows) {
+          const [label, color] = algorithms[row.algo];
+          const button = element('button', 'bar-row');
+          button.type = 'button';
+          button.setAttribute('aria-pressed', row.algo === preferred);
+          const barValue = formatMetric(row[field], field) + (field === 'speedup' ? '×' : '');
+          button.setAttribute('aria-label', `${label}, ${formatMetric(row[field], field)} ${metricUnits[field]}`);
+          const track = element('span', 'bar-track');
+          track.setAttribute('aria-hidden', 'true');
+          const fill = element('span', 'bar-fill');
+          fill.style.width = `${100 * row[field] / maximum}%`;
+          fill.style.backgroundColor = color;
+          track.append(fill);
+          button.append(element('span', 'bar-name', label), track, element('span', 'bar-value', barValue));
+          button.addEventListener('focus', () => describe(row));
+          button.addEventListener('pointerenter', () => describe(row));
+          button.addEventListener('click', () => {
+            preferred = row.algo;
+            buttons.forEach(candidate => candidate.setAttribute('aria-pressed', candidate === button));
+            describe(row);
+          });
+          buttons.push(button);
+        }
+        chart.replaceChildren(...buttons);
+        const selected = rows.find(row => row.algo === preferred) ?? rows[0];
+        if (selected) describe(selected);
+        else readout.value = 'No measurements for this selection.';
+
+        if (prefix === 'cov') {
+          const scalar = data.find(row => row.assets === 512 && row.algo === 'scalar');
+          const parallel = data.find(row => row.assets === 512 && row.algo === 'avx2_omp');
+          if (scalar && parallel) {
+            byId('cov-highlight').textContent = `${number(scalar.ms / 1000, 2)} s → ${number(parallel.ms / 1000, 2)} s · ${number(parallel.speedup, 2)}×`;
+          }
+        }
+      }
+
+      for (const filter of [...filters, metric]) filter.addEventListener('change', render);
+      render();
+      if (location.protocol === 'http:' || location.protocol === 'https:') {
+        fetch(`../benchmarks/${filename}`).then(response => {
+          if (!response.ok) throw new Error('Benchmark file unavailable');
+          return response.json();
+        }).then(rows => {
+          if (!Array.isArray(rows) || !rows.length || !rows.every(row => row &&
+              Object.hasOwn(algorithms, row.algo) && ['ms', 'speedup', throughput].every(key => Number.isFinite(row[key])))) return;
+          data = rows;
+          render();
+        }).catch(() => { /* Keep the embedded measurements. */ });
+      }
+    }
+
+    const convSize = byId('conv-size');
+    const convKernel = byId('conv-kernel');
+    const covSize = byId('cov-size');
+    benchmarkChart('conv', 'results.json', [convSize, convKernel],
+      row => `${row.width}x${row.height}` === convSize.value && row.kernel === convKernel.value,
+      'mpixels_per_sec');
+    benchmarkChart('cov', 'cov_results.json', [covSize], row => row.assets === Number(covSize.value), 'gflops');
+  </script>
+</body>
+</html>
